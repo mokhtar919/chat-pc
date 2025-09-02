@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat List</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            padding: 20px;
+            background-color: #f0f0f0;
+        }
+        .chat-container {
+            background: white;
+            padding: 20px;
+            border-radius: 5px;
+            box-shadow: 0px 0px 10px rgba(0, 0, 0, 0.1);
+            display: inline-block;
+            width: 50%;
+            text-align: left;
+        }
+        form {
+            margin-bottom: 20px;
+        }
+        input, button {
+            padding: 10px;
+            width: 80%;
+            margin: 5px 0;
+        }
+        button {
+            background-color: #007BFF;
+            color: white;
+            border: none;
+            cursor: pointer;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        ul {
+            list-style-type: none;
+            padding: 0;
+        }
+        li {
+            padding: 10px;
+            background: #ddd;
+            margin: 5px 0;
+            border-radius: 5px;
+        }
+        a {
+            text-decoration: none;
+            color: #000;
+        }
+    </style>
+</head>
+<body>
+    <h2>Welcome, {{ user.number }}</h2>
+    <a href="{% url 'home' %}">Home</a>
+
+    <!-- نموذج البحث عن صديق -->
+    <form method="post">
+        {% csrf_token %}
+        <input type="text" name="search_number" placeholder="Enter friend's 6-digit number" required>
+        <button type="submit">Search & Chat</button>
+    </form>
+    
+
+    {% if messages %}
+        {% for message in messages %}
+            <p style="color: red;">{{ message }}</p>
+        {% endfor %}
+    {% endif %}
+
+    <div class="chat-container">
+        <h3 id="chat-title">Your Chats</h3>  <!-- تأكدنا أن العنوان له ID -->
+        <ul id="chat-list">
+            {% for chat in chats %}
+                <li><a href="{% url 'chat_detail' chat.id %}">Chat with {{ chat.other_user_number }}</a></li>
+            {% empty %}
+                <p>No chats available.</p>
+            {% endfor %}
+        </ul>
+    </div>
+    
+    <script>
+        function updateChatList() {
+            fetch("{% url 'chat_list' %}", {
+                headers: { "X-Requested-With": "XMLHttpRequest" }
+            })
+            .then(response => response.json())
+            .then(data => {
+                let chatList = document.getElementById('chat-list');
+                chatList.innerHTML = "";  // تفريغ القائمة فقط، وليس العنوان
+    
+                if (data.chats.length === 0) {
+                    chatList.innerHTML = "<p>No chats available.</p>";
+                } else {
+                    data.chats.forEach(chat => {
+                        let chatItem = document.createElement('li');
+                        let chatLink = document.createElement('a');
+                        chatLink.href = `/chat/${chat.id}/`;
+                        chatLink.textContent = `Chat with ${chat.other_user_number}`;
+                        chatItem.appendChild(chatLink);
+                        chatList.appendChild(chatItem);
+                    });
+                }
+            });
+        }
+    
+        setInterval(updateChatList, 1000);
+    </script>
+</body>
+</html>
+ 
