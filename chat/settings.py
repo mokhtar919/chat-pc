@@ -89,7 +89,7 @@ SESSION_COOKIE_AGE = 86400  '''
 
 CSRF_TRUSTED_ORIGINS = [
     'http://192.168.1.114:8000',
-    'https://cd2b-217-55-255-152.ngrok-free.app',
+    'https://web-production-b1cab.up.railway.app',
     "http://127.0.0.1:8000",  # Removed trailing slash
 ]
 
