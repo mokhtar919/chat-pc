@@ -27,7 +27,7 @@ SECRET_KEY = 'django-insecure-c9&5al#ou17tg#l@&n#32=kwkt)i5!(oz7cg*a@jrjkyv9z&0o
 DEBUG = True
 
 ALLOWED_HOSTS = [
-    'cd2b-217-55-255-152.ngrok-free.app',
+    'https://web-production-b1cab.up.railway.app',
     'localhost',
     '127.0.0.1',
     '[::1]',
@@ -97,7 +97,7 @@ CORS_ALLOWED_ORIGINS = [
     "http://127.0.0.1:8000",
     "http://10.0.2.2:8000",
     "http://192.168.1.114",
-    "https://cd2b-217-55-255-152.ngrok-free.app",
+    "https://web-production-b1cab.up.railway.app",
 ]
 
 # Removed CORS_ALLOW_ALL_ORIGINS = True to avoid conflicts
