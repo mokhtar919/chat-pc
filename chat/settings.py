@@ -1,7 +1,6 @@
 from pathlib import Path
 import os
 import dj_database_url
-import urllib.parse
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -54,30 +53,18 @@ STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 ASGI_APPLICATION = "chat.asgi.application"
 WSGI_APPLICATION = "chat.wsgi.application"
 
-
+# WebSocket Redis setup - تم إصلاح التكوين
 redis_url = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379")
 
-# تحويل redis://username:password@host:port ل (host, port, password)
-url = urllib.parse.urlparse(redis_url)
-
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
-            "hosts": [(url.hostname, url.port, url.password)],
-        },
-    },
-}
-
-
-# WebSocket Redis setup
-CHANNEL_LAYERS = {
-    "default": {
-        "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {
-            "hosts": [
-                os.environ.get("REDIS_URL", "redis://127.0.0.1:6379"),
-            ],
+            "hosts": [redis_url],
+            "capacity": 1500,
+            "expiry": 10,
+            # إضافة timeout للحلول مشاكل الاتصال
+            "symmetric_encryption_keys": [SECRET_KEY],
         },
     },
 }
@@ -100,7 +87,6 @@ CORS_ALLOW_ALL_ORIGINS = True
 
 ROOT_URLCONF = 'chat.urls'
 
-
 CSRF_TRUSTED_ORIGINS = [
     "http://127.0.0.1:8000",
     "http://localhost:8000",
@@ -109,7 +95,7 @@ CSRF_TRUSTED_ORIGINS = [
 
 CORS_ALLOWED_ORIGINS = [
     "http://127.0.0.1:8000",
-    "http://localhost:8000",
+    "http://localhost:8000", 
     "https://web-production-b1cab.up.railway.app",
 ]
 
@@ -151,3 +137,8 @@ MEDIA_URL = "/media/"
 MEDIA_ROOT = os.path.join(BASE_DIR, "media")
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# إضافة timeout settings للـ WebSocket
+WEBSOCKET_TIMEOUT = 30
+WEBSOCKET_PING_INTERVAL = 20
+WEBSOCKET_PING_TIMEOUT = 10
