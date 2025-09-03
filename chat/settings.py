@@ -1,6 +1,7 @@
 from pathlib import Path
 import os
 import dj_database_url
+import urllib.parse
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -52,6 +53,22 @@ STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
 ASGI_APPLICATION = "chat.asgi.application"
 WSGI_APPLICATION = "chat.wsgi.application"
+
+
+redis_url = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379")
+
+# تحويل redis://username:password@host:port ل (host, port, password)
+url = urllib.parse.urlparse(redis_url)
+
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {
+            "hosts": [(url.hostname, url.port, url.password)],
+        },
+    },
+}
+
 
 # WebSocket Redis setup
 CHANNEL_LAYERS = {
