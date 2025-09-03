@@ -8,6 +8,7 @@ from django.contrib.auth.hashers import make_password, check_password
 import time
 from django.views.decorators.csrf import csrf_exempt
 import uuid
+import random
 
 
 @csrf_exempt
@@ -185,13 +186,17 @@ def home(request):
     return render(request, 'pages/home.html')
 
 
-
+def generate_random_number():
+    """توليد رقم عشوائي مكون من 6 أرقام غير مكرر"""
+    while True:
+        number = str(random.randint(100000, 999999))
+        if not User.objects.filter(number=number).exists():
+            return number
 
 def register_view(request):
     if request.method == 'POST':
-        number = request.POST.get('number')
-        
-        # إنشاء أو الحصول على المستخدم
+        number = generate_random_number()
+     # إنشاء أو الحصول على المستخدم
         user, created = User.objects.get_or_create(number=number)
         
         # إنشاء token إذا لم يكن موجوداً
@@ -204,9 +209,10 @@ def register_view(request):
         request.session['user_token'] = user.token  # هذا السطر مهم!
         
         messages.success(request, f"تم التسجيل بنجاح! رقمك: {user.number}")
-        return redirect('chat_list')
+        return redirect('register')
     
     return render(request, 'pages/register.html')
+
 
 def login_view(request):
     if request.method == 'POST':
