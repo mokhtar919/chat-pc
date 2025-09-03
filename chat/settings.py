@@ -55,7 +55,8 @@ WSGI_APPLICATION = "chat.wsgi.application"
 
 
 # WebSocket Redis setup - تم إصلاح التكوين
-redis_url = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379")
+
+redis_url = os.environ.get("REDIS_URL") or os.environ.get("REDIS_PUBLIC_URL")
 
 CHANNEL_LAYERS = {
     "default": {
@@ -68,7 +69,6 @@ CHANNEL_LAYERS = {
         },
     },
 }
-
 # Database setup
 if os.environ.get("DATABASE_URL"):
     DATABASES = {
