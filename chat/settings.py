@@ -53,8 +53,9 @@ STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 ASGI_APPLICATION = "chat.asgi.application"
 WSGI_APPLICATION = "chat.wsgi.application"
 
+
 # WebSocket Redis setup - تم إصلاح التكوين
-redis_url = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379,REDIS_PUBLIC_URL")
+redis_url = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379")
 
 CHANNEL_LAYERS = {
     "default": {
@@ -63,7 +64,6 @@ CHANNEL_LAYERS = {
             "hosts": [redis_url],
             "capacity": 1500,
             "expiry": 10,
-            # إضافة timeout للحلول مشاكل الاتصال
             "symmetric_encryption_keys": [SECRET_KEY],
         },
     },
