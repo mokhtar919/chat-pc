@@ -9,7 +9,7 @@ urlpatterns = [
     path('register/', register_view, name='register'),
     path('login/', login_view, name='login'),
     path('chats/', chat_list, name='chat_list'),
-    path('chat/<int:chat_id>/', chat_detail, name='chat_detail'),
+    path('chat/<str:chat_id>/', chat_detail, name='chat_detail'),
     path('search/', search_user, name='search_user'),
     path('chat/<int:chat_id>/send/', send_message, name='send_message'),
     
