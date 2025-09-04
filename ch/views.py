@@ -50,6 +50,8 @@ def send_message(request, chat_id):
     return JsonResponse({'status': 'error', 'message': 'Invalid request'}, status=400)
 
     
+
+    
 def chat_list(request):
     user_number = request.session.get('user_number')
     if not user_number:
@@ -73,6 +75,7 @@ def chat_list(request):
                     chat = Chat.objects.create()
                     chat.users.add(user, found_user)
 
+                # هنا هنرجع بالـ id (UUID string)
                 return redirect('chat_detail', chat_id=chat.id)
 
         except User.DoesNotExist:
@@ -83,7 +86,7 @@ def chat_list(request):
     for chat in chats:
         other_user = chat.users.exclude(id=user.id).first()  # الحصول على المستخدم الآخر في المحادثة
         chat_data.append({
-            'id': chat.id,
+            'id': chat.id,  # ده UUID string
             'other_user_number': other_user.number if other_user else "Unknown"
         })
 
@@ -92,6 +95,7 @@ def chat_list(request):
         return JsonResponse({'chats': chat_data})
 
     return render(request, 'pages/chat_list.html', {'chats': chat_data, 'user': user})
+
 
 
 @csrf_exempt  # مؤقتًا للتأكد أن المشكلة ليست بسبب CSRF
