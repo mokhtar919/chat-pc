@@ -18,6 +18,7 @@ class User(models.Model):
     password = models.CharField(max_length=255)
     token = models.CharField(max_length=255, blank=True, null=True)
     session_expiry = models.DateTimeField(blank=True, null=True)
+    
     @staticmethod
     def generate_unique_number():
         """توليد رقم عشوائي مكوّن من 6 أرقام غير مكرر"""
@@ -58,10 +59,8 @@ class User(models.Model):
     
 
 class Chat(models.Model):
-    users = models.ManyToManyField(User)
-    created_at = models.DateTimeField(auto_now_add=True)
     id = models.CharField(primary_key=True, max_length=36, default=uuid.uuid4, editable=False)
-    participants = models.ManyToManyField(User, related_name='chats')
+    users = models.ManyToManyField(User, related_name='user_chats')
     created_at = models.DateTimeField(auto_now_add=True)
 
     def save(self, *args, **kwargs):
@@ -71,7 +70,8 @@ class Chat(models.Model):
     
     def __str__(self):
         return f"Chat {self.id}"
-
+    
+  
 class Message(models.Model):
     id = models.CharField(primary_key=True, max_length=36, default=uuid.uuid4, editable=False)
     chat = models.ForeignKey('Chat', on_delete=models.CASCADE)

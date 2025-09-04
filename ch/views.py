@@ -51,14 +51,13 @@ def send_message(request, chat_id):
 
     
 
-    
 def chat_list(request):
     user_number = request.session.get('user_number')
     if not user_number:
         return redirect('login')
 
     user = get_object_or_404(User, number=user_number)
-    chats = Chat.objects.filter(users=user)
+    chats = Chat.objects.filter(users=user).distinct()
 
     # البحث عن المستخدمين عبر الرقم العشوائي
     if request.method == 'POST':
@@ -75,20 +74,21 @@ def chat_list(request):
                     chat = Chat.objects.create()
                     chat.users.add(user, found_user)
 
-                # هنا هنرجع بالـ id (UUID string)
-                return redirect('chat_detail', chat_id=chat.id)
+                # استخدام رقم المستخدم الآخر بدلاً من chat.id
+                return redirect('chat_detail', chat_id=found_user.number)
 
         except User.DoesNotExist:
             messages.error(request, "User not found!")
 
-    # تجهيز بيانات المحادثات
+    # تجهيز بيانات المحادثات - استخدام رقم المستخدم الآخر
     chat_data = []
     for chat in chats:
-        other_user = chat.users.exclude(id=user.id).first()  # الحصول على المستخدم الآخر في المحادثة
-        chat_data.append({
-            'id': chat.id,  # ده UUID string
-            'other_user_number': other_user.number if other_user else "Unknown"
-        })
+        other_user = chat.users.exclude(id=user.id).first()
+        if other_user:  # التأكد من وجود مستخدم آخر
+            chat_data.append({
+                'id': other_user.number,  # استخدام رقم المستخدم الآخر
+                'other_user_number': other_user.number
+            })
 
     # إذا كان الطلب AJAX، نرجع JSON فقط لتحديث المحادثات
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
@@ -98,8 +98,9 @@ def chat_list(request):
 
 
 
-@csrf_exempt  # مؤقتًا للتأكد أن المشكلة ليست بسبب CSRF
-def chat_detail(request, chat_id):
+
+@csrf_exempt
+def chat_detail(request, chat_id):  # chat_id هنا سيكون رقم المستخدم الآخر
     # التحقق من تسجيل الدخول
     user_number = request.session.get('user_number')
     if not user_number:
@@ -108,11 +109,26 @@ def chat_detail(request, chat_id):
         return redirect('login')
 
     user = get_object_or_404(User, number=user_number)
-    chat = get_object_or_404(Chat, id=chat_id, users=user)
-    other_user = chat.users.exclude(id=user.id).first()
+    
+    # البحث عن المستخدم الآخر باستخدام الرقم المرسل
+    try:
+        other_user = User.objects.get(number=chat_id)
+    except User.DoesNotExist:
+        messages.error(request, "المستخدم غير موجود!")
+        return redirect('chat_list')
+    
+    # البحث عن المحادثة بين المستخدمين
+    chat = Chat.objects.filter(users=user).filter(users=other_user).first()
+    if not chat:
+        # إنشاء محادثة جديدة إذا لم تكن موجودة
+        chat = Chat.objects.create()
+        chat.users.add(user, other_user)
 
     # معالجة إرسال رسالة جديدة (POST request)
     if request.method == 'POST':
+        # التحقق من نوع الطلب
+        is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest'
+        
         # الحصول على محتوى الرسالة والملفات المرفقة
         message_text = request.POST.get('message', '').strip()
         image = request.FILES.get('image')
@@ -121,7 +137,10 @@ def chat_detail(request, chat_id):
 
         # التحقق من أن الرسالة ليست فارغة
         if not message_text and not image and not audio and not video:
-            return JsonResponse({'error': 'Empty message'}, status=400)
+            if is_ajax:
+                return JsonResponse({'error': 'Empty message'}, status=400)
+            messages.error(request, "لا يمكن إرسال رسالة فارغة")
+            return redirect('chat_detail', chat_id=other_user.number)
 
         # إنشاء الرسالة الجديدة
         new_message = Message.objects.create(
@@ -133,27 +152,31 @@ def chat_detail(request, chat_id):
             video=video
         )
 
-        # إعداد بيانات JSON للرد
-        response_data = {
-            'id': new_message.id,
-            'sender': user.number,
-            'content': new_message.content,
-            'image': new_message.image.url if new_message.image else None,
-            'audio': new_message.audio.url if new_message.audio else None,
-            'video': new_message.video.url if new_message.video else None,
-            'timestamp': new_message.timestamp.isoformat()
-        }
-
-        return JsonResponse(response_data)
+        # إذا كان طلب AJAX، أرجع JSON
+        if is_ajax:
+            response_data = {
+                'id': str(new_message.id),
+                'sender': user.number,
+                'content': new_message.content,
+                'image': new_message.image.url if new_message.image else None,
+                'audio': new_message.audio.url if new_message.audio else None,
+                'video': new_message.video.url if new_message.video else None,
+                'timestamp': new_message.timestamp.isoformat()
+            }
+            return JsonResponse(response_data)
+        
+        # إذا كان طلب عادي، أعد التوجيه
+        messages.success(request, "تم إرسال الرسالة بنجاح")
+        return redirect('chat_detail', chat_id=other_user.number)
 
     # معالجة طلبات AJAX لجلب الرسائل الجديدة
-    if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+    if request.headers.get('x-requested-with') == 'XMLHttpRequest' and request.method == 'GET':
         last_id = request.GET.get('last_id', 0)
         
         # تطبيق Long Polling (انتظار حتى توجد رسائل جديدة)
         attempts = 0
         while attempts < 30:  # 30 محاولة كحد أقصى (30 ثانية)
-            new_messages = chat.messages.filter(id__gt=last_id).order_by('timestamp')
+            new_messages = chat.message_set.filter(id__gt=last_id).order_by('timestamp')
             if new_messages.exists():
                 break
             time.sleep(1)  # انتظر ثانية قبل إعادة المحاولة
@@ -163,7 +186,7 @@ def chat_detail(request, chat_id):
         messages_data = []
         for msg in new_messages:
             messages_data.append({
-                'id': msg.id,
+                'id': str(msg.id),
                 'sender': msg.sender.number,
                 'content': msg.content,
                 'image': msg.image.url if msg.image else None,
@@ -185,7 +208,6 @@ def chat_detail(request, chat_id):
     })
 
 
-
 def home(request):
     return render(request, 'pages/home.html')
 
@@ -197,25 +219,39 @@ def generate_random_number():
         if not User.objects.filter(number=number).exists():
             return number
 
+
+
+
 def register_view(request):
     if request.method == 'POST':
+        name = request.POST.get('name')
+        password = request.POST.get('password')
+
+        if not name or not password:
+            messages.error(request, "الرجاء إدخال الاسم وكلمة المرور")
+            return redirect('register')
+
+        # إنشاء رقم عشوائي
         number = generate_random_number()
-     # إنشاء أو الحصول على المستخدم
-        user, created = User.objects.get_or_create(number=number)
-        
-        # إنشاء token إذا لم يكن موجوداً
-        if not user.token:
-            user.token = str(uuid.uuid4())
-            user.save()
-        
-        # حفظ في الجلسة - تأكد من حفظ الـ token!
+
+        # إنشاء المستخدم الجديد
+        user = User.objects.create(
+            number=number,
+            name=name,
+            password=password,  # الأفضل تشفيرها (شوف ملاحظة تحت)
+            token=str(uuid.uuid4())
+        )
+
+        # حفظ بيانات المستخدم في الجلسة
         request.session['user_number'] = user.number
-        request.session['user_token'] = user.token  # هذا السطر مهم!
-        
-        messages.success(request, f"تم التسجيل بنجاح! رقمك: {user.number}")
+        request.session['user_token'] = user.token  
+
+        messages.success(request, f"تم إنشاء الحساب بنجاح! رقمك: {user.number}")
         return redirect('register')
     
     return render(request, 'pages/register.html')
+
+
 
 
 def login_view(request):
