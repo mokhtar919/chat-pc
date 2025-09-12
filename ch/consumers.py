@@ -6,13 +6,115 @@ django.setup()
 import json
 import base64
 import uuid
+import tempfile
+from collections import defaultdict
 from datetime import datetime
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from django.core.files.base import ContentFile
 from ch.models import Chat, Message, User
 
+class ChunkedUploadManager:
+    def __init__(self):
+        self.upload_sessions = defaultdict(dict)
+        self.temp_files = {}
+    
+    def handle_chunk(self, temp_id, chunk_index, total_chunks, chunk_data, file_type, file_name, file_size):
+        """معالجة قطعة من الملف"""
+        try:
+            # إنشاء جلسة إذا لم تكن موجودة
+            if temp_id not in self.upload_sessions:
+                self.upload_sessions[temp_id] = {
+                    'chunks': {},
+                    'file_type': file_type,
+                    'file_name': file_name,
+                    'file_size': file_size,
+                    'total_chunks': total_chunks
+                }
+            
+            # حفظ القطعة
+            self.upload_sessions[temp_id]['chunks'][chunk_index] = chunk_data
+            
+            print(f"تم استلام القطعة {chunk_index + 1}/{total_chunks} للملف {temp_id}")
+            
+            # التحقق من اكتمال جميع القطع
+            if len(self.upload_sessions[temp_id]['chunks']) == total_chunks:
+                print(f"تم استلام جميع القطع للملف {temp_id}")
+                return self.assemble_file(temp_id)
+            
+            return None
+            
+        except Exception as e:
+            print(f"خطأ في معالجة القطعة: {e}")
+            self.cleanup_session(temp_id)
+            raise
+    
+    def assemble_file(self, temp_id):
+        """تجميع القطع لتكوين الملف الكامل"""
+        try:
+            session = self.upload_sessions[temp_id]
+            chunks = session['chunks']
+            file_type = session['file_type']
+            
+            print(f"بدء تجميع الملف {temp_id} من {len(chunks)} قطعة")
+            
+            # ترتيب القطع وتجميعها
+            assembled_data = ""
+            for i in range(session['total_chunks']):
+                if i in chunks:
+                    chunk_data = chunks[i]
+                    # إزالة header من كل قطعة إلا الأولى
+                    if i == 0:
+                        # القطعة الأولى تحتفظ بالـ header
+                        if ';base64,' in chunk_data:
+                            assembled_data += chunk_data.split(';base64,', 1)[1]
+                        else:
+                            assembled_data += chunk_data
+                    else:
+                        # باقي القطع بدون header
+                        assembled_data += chunk_data
+            
+            # إنشاء البيانات النهائية مع الـ header الصحيح
+            final_data = f"data:{self.get_mime_type(file_type)};base64,{assembled_data}"
+            
+            print(f"تم تجميع الملف {temp_id} بنجاح، الحجم النهائي: {len(final_data)}")
+            
+            # تنظيف الجلسة
+            self.cleanup_session(temp_id)
+            
+            return final_data
+            
+        except Exception as e:
+            print(f"خطأ في تجميع الملف: {e}")
+            self.cleanup_session(temp_id)
+            raise
+    
+    def get_mime_type(self, file_type):
+        """الحصول على MIME type"""
+        mime_types = {
+            'image': 'image/jpeg',
+            'audio': 'audio/mpeg',
+            'video': 'video/mp4'
+        }
+        return mime_types.get(file_type, 'application/octet-stream')
+    
+    def cleanup_session(self, temp_id):
+        """تنظيف بيانات الجلسة"""
+        if temp_id in self.upload_sessions:
+            print(f"تنظيف جلسة الرفع {temp_id}")
+            del self.upload_sessions[temp_id]
+        if temp_id in self.temp_files:
+            try:
+                os.unlink(self.temp_files[temp_id])
+                del self.temp_files[temp_id]
+            except:
+                pass
+
 class ChatConsumer(AsyncWebsocketConsumer):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.chunk_manager = ChunkedUploadManager()
+    
     async def connect(self):
         self.chat_id = self.scope['url_route']['kwargs']['chat_id']
         self.chat_group_name = f'chat_{self.chat_id}'
@@ -90,6 +192,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 await self.handle_audio_upload(data)
             elif message_type == 'video_upload':
                 await self.handle_video_upload(data)
+            elif message_type == 'file_chunk':
+                await self.handle_file_chunk(data)
             elif message_type == 'call_offer':
                 await self.handle_call_offer(data)
             elif message_type == 'call_answer':
@@ -111,6 +215,72 @@ class ChatConsumer(AsyncWebsocketConsumer):
         except Exception as e:
             print(f"Error processing message: {e}")
             await self.send_error_message("خطأ في معالجة الرسالة")
+
+    async def handle_file_chunk(self, data):
+        """معالجة قطع الملفات"""
+        try:
+            temp_id = data.get('temp_id')
+            chunk_index = data.get('chunk_index')
+            total_chunks = data.get('total_chunks')
+            chunk_data = data.get('chunk_data')
+            file_type = data.get('file_type')
+            file_name = data.get('file_name')
+            file_size = data.get('file_size')
+            
+            print(f"معالجة القطعة {chunk_index} من {total_chunks} للملف {temp_id}")
+            
+            # معالجة القطعة
+            complete_file_data = await database_sync_to_async(
+                self.chunk_manager.handle_chunk
+            )(temp_id, chunk_index, total_chunks, chunk_data, file_type, file_name, file_size)
+            
+            # إذا تم تجميع الملف بالكامل، حفظه
+            if complete_file_data:
+                print(f"الملف مكتمل، بدء الحفظ في قاعدة البيانات")
+                
+                if file_type == 'image':
+                    message = await self.save_image_message(complete_file_data)
+                    media_url = message.image.url if message.image else None
+                elif file_type == 'audio':
+                    message = await self.save_audio_message(complete_file_data)
+                    media_url = message.audio.url if message.audio else None
+                elif file_type == 'video':
+                    message = await self.save_video_message(complete_file_data)
+                    media_url = message.video.url if message.video else None
+                
+                # إرسال الرسالة المكتملة
+                message_data = {
+                    'id': str(message.id),
+                    'sender': self.user.number,
+                    'timestamp': message.timestamp.isoformat(),
+                    'temp_id': temp_id
+                }
+                message_data[file_type] = media_url
+                
+                await self.channel_layer.group_send(
+                    self.chat_group_name,
+                    {
+                        'type': 'chat_message',
+                        'message': message_data
+                    }
+                )
+                
+                print(f"تم إرسال الملف المكتمل {temp_id}")
+                
+            else:
+                # إرسال تأكيد استلام القطعة
+                progress = round(((chunk_index + 1) / total_chunks) * 100)
+                await self.send(text_data=json.dumps({
+                    'type': 'chunk_received',
+                    'temp_id': temp_id,
+                    'chunk_index': chunk_index,
+                    'progress': progress
+                }))
+                print(f"تم إرسال تأكيد القطعة {chunk_index}, التقدم: {progress}%")
+                
+        except Exception as e:
+            print(f"Error in handle_file_chunk: {e}")
+            await self.send_error_message("فشل في معالجة قطعة الملف")
 
     async def send_error_message(self, error_text):
         """إرسال رسالة خطأ للعميل"""
@@ -170,10 +340,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 await self.send_error_message("بيانات الصورة مفقودة")
                 return
                 
-            # حفظ الصورة في قاعدة البيانات
             message = await self.save_image_message(data['image'])
             
-            # إرسال الرسالة مع الصورة إلى جميع المشاركين
             await self.channel_layer.group_send(
                 self.chat_group_name,
                 {
@@ -198,10 +366,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 await self.send_error_message("بيانات الصوت مفقودة")
                 return
                 
-            # حفظ الملف الصوتي في قاعدة البيانات
             message = await self.save_audio_message(data['audio'])
             
-            # إرسال الرسالة مع الملف الصوتي
             await self.channel_layer.group_send(
                 self.chat_group_name,
                 {
@@ -226,10 +392,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 await self.send_error_message("بيانات الفيديو مفقودة")
                 return
                 
-            # حفظ الفيديو في قاعدة البيانات
             message = await self.save_video_message(data['video'])
             
-            # إرسال الرسالة مع الفيديو
             await self.channel_layer.group_send(
                 self.chat_group_name,
                 {
@@ -247,10 +411,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
         except Exception as e:
             print(f"Error in handle_video_upload: {e}")
             await self.send_error_message("فشل في تحميل الفيديو")
-        
+
+    # باقي الكود نفس ما هو موجود...
     async def handle_call_offer(self, data):
         try:
-            # إرسال عرض المكالمة إلى المستخدم الآخر
             await self.channel_layer.group_send(
                 self.chat_group_name,
                 {
@@ -265,7 +429,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
     async def handle_call_answer(self, data):
         try:
-            # إرسال إجابة المكالمة إلى المستخدم الآخر
             await self.channel_layer.group_send(
                 self.chat_group_name,
                 {
@@ -279,7 +442,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
     async def handle_ice_candidate(self, data):
         try:
-            # إرسال مرشح ICE إلى المستخدم الآخر
             await self.channel_layer.group_send(
                 self.chat_group_name,
                 {
@@ -293,7 +455,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
     async def handle_end_call(self, data):
         try:
-            # إرسال إنهاء المكالمة إلى المستخدم الآخر
             await self.channel_layer.group_send(
                 self.chat_group_name,
                 {
@@ -306,7 +467,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
     async def handle_call_rejection(self, data):
         try:
-            # إرسال رفض المكالمة إلى المستخدم الآخر
             await self.channel_layer.group_send(
                 self.chat_group_name,
                 {
@@ -319,10 +479,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
     async def send_chat_history(self):
         try:
-            # إرسال سجل المحادثة للمستخدم
             messages = await self.get_chat_messages()
-            
-            # تحضير الرسائل بشكل غير متزامن
             messages_data = []
             for msg in messages:
                 message_data = await self.prepare_message_data(msg)
@@ -338,7 +495,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
     
     @database_sync_to_async
     def prepare_message_data(self, msg):
-        """تحضير بيانات الرسالة للتحويل إلى JSON"""
         try:
             return {
                 'id': str(msg.id),
@@ -364,8 +520,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def chat_message(self, event):
         try:
             message = event['message']
-            
-            # إرسال الرسالة لجميع المشاركين (بما فيهم المرسل للتأكيد)
             await self.send(text_data=json.dumps({
                 'type': 'chat_message',
                 'message': message
@@ -375,7 +529,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
     async def call_offer(self, event):
         try:
-            # إرسال عرض مكالمة إلى العميل
             if event['sender'] == self.user.number:
                 return
                 
@@ -389,7 +542,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
     async def call_answer(self, event):
         try:
-            # إرسال إجابة مكالمة إلى العميل
             if event['sender'] == self.user.number:
                 return
                 
@@ -402,7 +554,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
     async def ice_candidate(self, event):
         try:
-            # إرسال مرشح ICE إلى العميل
             if event['sender'] == self.user.number:
                 return
                 
@@ -415,7 +566,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
     async def end_call(self, event):
         try:
-            # إرسال إنهاء مكالمة إلى العميل
             if event['sender'] == self.user.number:
                 return
                 
@@ -427,7 +577,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
     async def call_rejected(self, event):
         try:
-            # إرسال رفض مكالمة إلى العميل
             if event['sender'] == self.user.number:
                 return
                 
@@ -495,14 +644,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
         try:
             chat = Chat.objects.get(id=self.chat_id)
             
-            # تحويل base64 إلى صورة
             if ';base64,' not in image_data:
                 raise ValueError("تنسيق بيانات الصورة غير صحيح")
                 
             format, imgstr = image_data.split(';base64,', 1)
             ext = format.split('/')[-1]
             
-            # التحقق من أن الامتداد مدعوم
             allowed_extensions = ['jpeg', 'jpg', 'png', 'gif', 'webp']
             if ext not in allowed_extensions:
                 raise ValueError(f"امتداد الصورة غير مدعوم: {ext}")
@@ -524,14 +671,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
         try:
             chat = Chat.objects.get(id=self.chat_id)
             
-            # تحويل base64 إلى ملف صوتي
             if ';base64,' not in audio_data:
                 raise ValueError("تنسيق بيانات الصوت غير صحيح")
                 
             format, audstr = audio_data.split(';base64,', 1)
             ext = format.split('/')[-1]
             
-            # التحقق من أن الامتداد مدعوم
             allowed_extensions = ['mp3', 'wav', 'ogg', 'm4a', 'aac']
             if ext not in allowed_extensions:
                 raise ValueError(f"امتداد الصوت غير مدعوم: {ext}")
@@ -553,14 +698,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
         try:
             chat = Chat.objects.get(id=self.chat_id)
             
-            # تحويل base64 إلى فيديو
             if ';base64,' not in video_data:
                 raise ValueError("تنسيق بيانات الفيديو غير صحيح")
                 
             format, vidstr = video_data.split(';base64,', 1)
             ext = format.split('/')[-1]
             
-            # التحقق من أن الامتداد مدعوم
             allowed_extensions = ['mp4', 'webm', 'avi', 'mov']
             if ext not in allowed_extensions:
                 raise ValueError(f"امتداد الفيديو غير مدعوم: {ext}")

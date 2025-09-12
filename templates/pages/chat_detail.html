@@ -320,6 +320,63 @@
             font-size: 0.8em;
             font-style: italic;
         }
+        .upload-progress {
+        margin: 10px 0;
+        }
+
+        .progress-bar-container {
+            background-color: #e0e0e0;
+            border-radius: 10px;
+            height: 8px;
+            margin-bottom: 5px;
+            overflow: hidden;
+        }
+
+        .progress-bar {
+            background: linear-gradient(90deg, #4CAF50, #45a049);
+            height: 100%;
+            border-radius: 10px;
+            transition: width 0.3s ease;
+            width: 0%;
+        }
+
+        .progress-text {
+            font-size: 12px;
+            color: #666;
+            text-align: center;
+        }
+
+        /* تحسين شكل الرسائل أثناء الرفع */
+        .message.uploading {
+            border-left: 3px solid #2196F3;
+            background-color: #f8f9fa;
+        }
+
+        .message.uploading .progress-bar {
+            background: linear-gradient(90deg, #2196F3, #1976D2);
+        }
+
+        /* أنيميشن للـ loading */
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+
+        .progress-text {
+            animation: pulse 2s infinite;
+        }
+
+        /* تحسين شكل الرسالة المكتملة */
+        .message.upload-complete {
+            border-left: 3px solid #4CAF50;
+            animation: fadeIn 0.5s ease-in;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
     </style>
 </head>
 <body>
@@ -525,52 +582,55 @@
                 };
                 
                 chatSocket.onmessage = function(event) {
-                    try {
-                        if (event.data === 'ping' || event.data === 'pong') {
-                            return;
+                        try {
+                            if (event.data === 'ping' || event.data === 'pong') {
+                                return;
+                            }
+                            
+                            const data = JSON.parse(event.data);
+                            console.log("رسالة مستقبلة:", data);
+                            
+                            switch(data.type) {
+                                case 'history':
+                                    handleHistoryMessages(data);
+                                    break;
+                                case 'chat_message':
+                                    handleIncomingMessage(data);
+                                    break;
+                                case 'message':
+                                    handleIncomingMessage(data);
+                                    break;
+                                case 'chunk_received':  // أضف دي
+                                    handleChunkReceived(data);
+                                    break;
+                                case 'call_offer':
+                                    handleCallOffer(data);
+                                    break;
+                                case 'call_answer':
+                                    handleCallAnswer(data);
+                                    break;
+                                case 'ice_candidate':
+                                    handleIceCandidate(data);
+                                    break;
+                                case 'end_call':
+                                    handleEndCall();
+                                    break;
+                                case 'call_rejected':
+                                    handleCallRejection();
+                                    break;
+                                case 'error':
+                                    handleErrorMessage(data);
+                                    break;
+                                case 'pong':
+                                    // تجاهل pong
+                                    break;
+                                default:
+                                    console.log("نوع رسالة غير معروف:", data.type);
+                            }
+                        } catch (error) {
+                            console.error("خطأ في معالجة الرسالة:", error, event.data);
                         }
-                        
-                        const data = JSON.parse(event.data);
-                        console.log("رسالة مستقبلة:", data);
-                        
-                        switch(data.type) {
-                            case 'history':
-                                handleHistoryMessages(data);
-                                break;
-                            case 'chat_message':
-                                handleIncomingMessage(data);
-                                break;
-                            case 'message':
-                                handleIncomingMessage(data);
-                                break;
-                            case 'call_offer':
-                                handleCallOffer(data);
-                                break;
-                            case 'call_answer':
-                                handleCallAnswer(data);
-                                break;
-                            case 'ice_candidate':
-                                handleIceCandidate(data);
-                                break;
-                            case 'end_call':
-                                handleEndCall();
-                                break;
-                            case 'call_rejected':
-                                handleCallRejection();
-                                break;
-                            case 'error':
-                                handleErrorMessage(data);
-                                break;
-                            case 'pong':
-                                // تجاهل pong
-                                break;
-                            default:
-                                console.log("نوع رسالة غير معروف:", data.type);
-                        }
-                    } catch (error) {
-                        console.error("خطأ في معالجة الرسالة:", error, event.data);
-                    }
-                };
+                    };
                 
                 chatSocket.onerror = function(error) {
                     console.error("خطأ في WebSocket:", error);
@@ -604,6 +664,217 @@
                     statusElement.classList.add("disconnected");
                 }
             }
+        }
+        
+                // 1. ضغط الفيديو قبل الرفع
+        function compressVideo(file, quality = 0.6) {
+            return new Promise((resolve) => {
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                const video = document.createElement('video');
+                
+                video.onloadedmetadata = () => {
+                    // تقليل الدقة
+                    const maxWidth = 720;
+                    const maxHeight = 480;
+                    
+                    let { videoWidth, videoHeight } = video;
+                    
+                    if (videoWidth > maxWidth) {
+                        videoHeight = (videoHeight * maxWidth) / videoWidth;
+                        videoWidth = maxWidth;
+                    }
+                    if (videoHeight > maxHeight) {
+                        videoWidth = (videoWidth * maxHeight) / videoHeight;
+                        videoHeight = maxHeight;
+                    }
+                    
+                    canvas.width = videoWidth;
+                    canvas.height = videoHeight;
+                    
+                    video.currentTime = 0;
+                    video.play();
+                };
+                
+                video.ontimeupdate = () => {
+                    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                    canvas.toBlob(resolve, 'video/mp4', quality);
+                    video.pause();
+                };
+                
+                video.src = URL.createObjectURL(file);
+            });
+        }
+
+        // 2. رفع بالقطع (Chunked Upload)
+        
+// رفع بالقطع للملفات الكبيرة - مبسط
+        async function uploadFileInChunks(file, fileType) {
+            const chunkSize = 512 * 1024; // 512KB قطع أصغر للسرعة
+            const totalChunks = Math.ceil(file.size / chunkSize);
+            const tempId = 'upload_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+            
+            // إنشاء رسالة مع شريط تقدم
+            const tempElement = createProgressMessage(tempId, fileType);
+            
+            try {
+                for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+                    const start = chunkIndex * chunkSize;
+                    const end = Math.min(start + chunkSize, file.size);
+                    const chunk = file.slice(start, end);
+                    
+                    const reader = new FileReader();
+                    const chunkData = await new Promise((resolve, reject) => {
+                        reader.onload = (e) => resolve(e.target.result);
+                        reader.onerror = reject;
+                        reader.readAsDataURL(chunk);
+                    });
+                    
+                    const message = {
+                        type: 'file_chunk',
+                        temp_id: tempId,
+                        chunk_index: chunkIndex,
+                        total_chunks: totalChunks,
+                        chunk_data: chunkData,
+                        file_type: fileType,
+                        file_name: file.name,
+                        file_size: file.size
+                    };
+                    
+                    chatSocket.send(JSON.stringify(message));
+                    
+                    // تحديث شريط التقدم
+                    const progress = Math.round(((chunkIndex + 1) / totalChunks) * 100);
+                    updateProgressMessage(tempElement, progress);
+                    
+                    // انتظار قصير جداً بين القطع
+                    await new Promise(resolve => setTimeout(resolve, 10));
+                }
+                
+            } catch (error) {
+                console.error("خطأ في رفع القطع:", error);
+                updateTempMessageError(tempElement, "فشل في الرفع - انقر للمحاولة مرة أخرى", '');
+            }
+            
+            pendingUploads--;
+        }
+        function createSimpleMessage(tempId, fileType, status) {
+            const chatBox = document.getElementById('chat-box');
+            const tempElement = document.createElement('div');
+            tempElement.classList.add('message', 'sent', 'sending');
+            tempElement.setAttribute('data-id', tempId);
+            
+            const timeString = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+            
+            tempElement.innerHTML = `
+                <strong>${userNumber}:</strong>
+                <div class="media-loading">${status}</div>
+                <span class="message-time">${timeString}</span>
+            `;
+            
+            chatBox.appendChild(tempElement);
+            chatBox.scrollTop = chatBox.scrollHeight;
+            
+            return tempElement;
+        }
+        function updateSimpleMessage(element, newStatus) {
+            const loadingElement = element.querySelector('.media-loading');
+            if (loadingElement) {
+                loadingElement.textContent = newStatus;
+            }
+        }
+
+        // 3. إنشاء رسالة مع شريط تقدم
+        function createProgressMessage(tempId, fileType) {
+            const chatBox = document.getElementById('chat-box');
+            const tempElement = document.createElement('div');
+            tempElement.classList.add('message', 'sent', 'uploading');
+            tempElement.setAttribute('data-id', tempId);
+            
+            const timeString = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+            
+            tempElement.innerHTML = `
+                <strong>${userNumber}:</strong>
+                <div class="upload-progress">
+                    <div class="progress-bar-container">
+                        <div class="progress-bar" style="width: 0%"></div>
+                    </div>
+                    <div class="progress-text">جاري رفع ${fileType}... 0%</div>
+                </div>
+                <span class="message-time">${timeString}</span>
+            `;
+            
+            chatBox.appendChild(tempElement);
+            chatBox.scrollTop = chatBox.scrollHeight;
+            
+            return tempElement;
+        }
+
+        // 4. تحديث شريط التقدم
+        function updateProgressMessage(element, progress) {
+            const progressBar = element.querySelector('.progress-bar');
+            const progressText = element.querySelector('.progress-text');
+            
+            if (progressBar) {
+                progressBar.style.width = progress + '%';
+            }
+            if (progressText) {
+                const fileType = progressText.textContent.match(/رفع (\w+)/)?.[1] || 'الملف';
+                progressText.textContent = `جاري رفع ${fileType}... ${progress}%`;
+            }
+        }
+
+        function handleChunkReceived(data) {
+            const tempElement = document.querySelector(`[data-id="${data.temp_id}"]`);
+            if (tempElement) {
+                updateProgressMessage(tempElement, data.progress);
+                console.log(`تم استلام تأكيد القطعة ${data.chunk_index}, التقدم: ${data.progress}%`);
+            }
+        }
+
+        // 5. تحسين uploadFile الأساسية
+        async function uploadFileOptimized(file, fileType) {
+            if (!file) {
+                console.error("لم يتم اختيار ملف");
+                return;
+            }
+            
+            const maxSize = 50 * 1024 * 1024; // 50MB
+            if (file.size > maxSize) {
+                alert(`الملف كبير جداً. الحد الأقصى للحجم هو 50 ميجابايت.`);
+                return;
+            }
+            
+            pendingUploads++;
+            
+            try {
+                let processedFile = file;
+                
+                // ضغط الفيديو إذا كان أكبر من 10MB
+                if (fileType === 'video' && file.size > 10 * 1024 * 1024) {
+                    console.log("ضغط الفيديو...");
+                    const tempElement = createProgressMessage('compress_' + Date.now(), 'video');
+                    updateProgressMessage(tempElement, 50);
+                    
+                    processedFile = await compressVideo(file, 0.7);
+                    tempElement.remove();
+                    console.log(`تم تقليل حجم الفيديو من ${file.size} إلى ${processedFile.size}`);
+                }
+                
+                // استخدام الرفع بالقطع للملفات الكبيرة
+                if (processedFile.size > 5 * 1024 * 1024) { // أكبر من 5MB
+                    await uploadFileInChunks(processedFile, fileType);
+                } else {
+                    // رفع عادي للملفات الصغيرة
+                    await uploadFileNormal(processedFile, fileType);
+                }
+                
+            } catch (error) {
+                console.error("خطأ في رفع الملف:", error);
+                alert("فشل في رفع الملف. يرجى المحاولة مرة أخرى.");
+            }
+            
+            pendingUploads--;
         }
 
         // معالجة سجل المحادثة
@@ -645,7 +916,9 @@
             // إضافة الرسالة النهائية للجميع (سواء مرسل أو مستقبل)
             const isSent = messageData.sender === userNumber;
             addMessageToChat(messageData, isSent, false);
+            
         }
+        
 
 
         // معالجة رسائل الخطأ
@@ -891,91 +1164,69 @@
                 return;
             }
             
-            const maxSize = 50 * 1024 * 1024;
+            const maxSize = 50 * 1024 * 1024; // 50MB
             if (file.size > maxSize) {
                 alert(`الملف كبير جداً. الحد الأقصى للحجم هو 50 ميجابايت.`);
                 return;
             }
             
-            pendingUploads++;
-            
-            console.log(`بدء تحميل ${fileType}:`, file.name, file.type, file.size);
-            
-            const tempId = 'upload_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
-            
-            const chatBox = document.getElementById('chat-box');
-            if (!chatBox) {
-                pendingUploads--;
+            // تحقق من حالة الاتصال
+            if (!chatSocket || chatSocket.readyState !== WebSocket.OPEN) {
+                alert("غير متصل بخادم الدردشة. يرجى الانتظار أو تحديث الصفحة.");
                 return;
             }
             
-            const tempElement = document.createElement('div');
-            tempElement.classList.add('message', 'sent', 'sending');
-            tempElement.setAttribute('data-id', tempId);
+            pendingUploads++;
+            console.log(`بدء تحميل ${fileType}:`, file.name, file.type, file.size);
             
-            const timeString = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+            // قرار استخدام الرفع بالقطع أم لا
+            const useChunked = file.size > 5 * 1024 * 1024; // أكبر من 5MB
             
-            tempElement.innerHTML = `
-                <strong>${userNumber}:</strong>
-                <div class="media-loading">جاري تحميل ${fileType}... يرجى الانتظار.</div>
-                <span class="message-time">${timeString}</span>
-            `;
+            if (useChunked) {
+                uploadFileInChunks(file, fileType);
+            } else {
+                uploadFileNormal(file, fileType);
+            }
+        }
+        async function uploadFileNormal(file, fileType) {
+            const tempId = 'upload_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
             
-            chatBox.appendChild(tempElement);
-            chatBox.scrollTop = chatBox.scrollHeight;
+            // إنشاء رسالة مؤقتة بسيطة
+            const tempElement = createSimpleMessage(tempId, fileType, "جاري الرفع...");
             
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                const base64Data = e.target.result;
+            try {
+                const reader = new FileReader();
+                const base64Data = await new Promise((resolve, reject) => {
+                    reader.onload = (e) => resolve(e.target.result);
+                    reader.onerror = reject;
+                    reader.readAsDataURL(file);
+                });
                 
                 const message = {
                     type: fileType + '_upload',
-                    content: '',
                     [fileType]: base64Data,
                     sender: userNumber,
                     temp_id: tempId
                 };
                 
-                console.log(`إرسال بيانات ${fileType}, الحجم: ${base64Data.length} بايت`);
+                chatSocket.send(JSON.stringify(message));
+                updateSimpleMessage(tempElement, "تم الإرسال، في انتظار التأكيد...");
                 
-                if (chatSocket && chatSocket.readyState === WebSocket.OPEN) {
-                    try {
-                        chatSocket.send(JSON.stringify(message));
-                        
-                        const loadingElement = tempElement.querySelector('.media-loading');
-                        if (loadingElement) {
-                            loadingElement.textContent = `تم إرسال ${fileType}, في انتظار تأكيد الخادم...`;
-                        }
-                        
-                        // timeout للملف المؤقت
-                        setTimeout(() => {
-                            const stillExists = document.querySelector(`[data-id="${tempId}"]`);
-                            if (stillExists) {
-                                updateTempMessageError(stillExists, "فشل في تحميل الملف - انقر للمحاولة مرة أخرى", '');
-                            }
-                        }, 15000);
-                        
-                    } catch (error) {
-                        console.error("خطأ في إرسال الملف:", error);
-                        updateTempMessageError(tempElement, "خطأ في الإرسال - انقر للمحاولة مرة أخرى", '');
+                // timeout للملف
+                setTimeout(() => {
+                    const stillExists = document.querySelector(`[data-id="${tempId}"]`);
+                    if (stillExists && stillExists.classList.contains('sending')) {
+                        updateTempMessageError(stillExists, "فشل في الرفع - انقر للمحاولة مرة أخرى", '');
                     }
-                } else {
-                    updateTempMessageError(tempElement, "فقدان الاتصال - انقر للمحاولة مرة أخرى", '');
-                }
+                }, 15000);
                 
-                pendingUploads--;
-            };
+            } catch (error) {
+                console.error("خطأ في رفع الملف:", error);
+                updateTempMessageError(tempElement, "خطأ في الرفع - انقر للمحاولة مرة أخرى", '');
+            }
             
-            reader.onerror = function(error) {
-                console.error("خطأ في FileReader:", error);
-                alert(`فشل في قراءة ملف ${fileType}. يرجى المحاولة مرة أخرى.`);
-                updateTempMessageError(tempElement, "فشل في قراءة الملف", '');
-                pendingUploads--;
-            };
-            
-            reader.readAsDataURL(file);
+            pendingUploads--;
         }
-
         // WebRTC Functions (نفس ما كان موجود)
         const webRTCSupported = () => {
             return !!(navigator.mediaDevices && 
