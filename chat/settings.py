@@ -13,6 +13,7 @@ DEBUG = os.environ.get("DEBUG", "True") == "True"
 
 # Hosts المسموح بيها
 ALLOWED_HOSTS = [
+    '*',
     ".railway.app",
     "localhost",
     "127.0.0.1",
@@ -57,24 +58,13 @@ WSGI_APPLICATION = "chat.wsgi.application"
 
 # WebSocket Redis setup - تم إصلاح التكوين
 
-redis_url = os.environ.get("REDIS_PUBLIC_URL")
-
-# تحليل الرابط بشكل دقيق
-parsed_url = urllib.parse.urlparse(redis_url)
+redis_url = os.environ.get("REDIS_URL") or os.environ.get("REDIS_PUBLIC_URL")
 
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
-            "hosts": [{
-                "address": (
-                    parsed_url.hostname, 
-                    parsed_url.port
-                ),
-                "password": parsed_url.password,
-            }],
-            "capacity": 1500,
-            "expiry": 10,
+            "hosts": [redis_url],
         },
     },
 }
@@ -102,6 +92,7 @@ CORS_ALLOW_ALL_ORIGINS = True
 ROOT_URLCONF = 'chat.urls'
 
 CSRF_TRUSTED_ORIGINS = [
+    f"https://{os.environ.get('RAILWAY_STATIC_URL', '')}"
     'https://web-production-21477.up.railway.app',
     "http://127.0.0.1:8000",
     "http://localhost:8000",
@@ -151,6 +142,7 @@ STATIC_URL = "/static/"
 STATICFILES_DIRS = [os.path.join(BASE_DIR, "static")]
 MEDIA_URL = "/media/"
 MEDIA_ROOT = os.path.join(BASE_DIR, "media")
+STATIC_ROOT = os.path.join(BASE_DIR, "staticfiles")
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
