@@ -62,12 +62,10 @@ redis_url = os.environ.get("REDIS_URL") or os.environ.get("REDIS_PUBLIC_URL")
 
 CHANNEL_LAYERS = {
     "default": {
-        "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {
-            "hosts": [redis_url],
-        },
-    },
+        "BACKEND": "channels.layers.InMemoryChannelLayer"
+    }
 }
+
 
 ASGI_APPLICATION = 'chat.asgi.application'  
 
