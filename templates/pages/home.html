@@ -23,19 +23,24 @@
         }
 
         body {
-            font-family: Arial, sans-serif;
-            background: url("/media/5.jpg") no-repeat center center/cover; 
+        font-family: Arial, sans-serif;
+        background-color: black; /* الخلفية الأساسية */
+        background-image: url("/media/7.jpg");
+        background-repeat: no-repeat;
+        background-position: center center;
+        background-size: cover;   /* تخلي الصورة تملأ الطول والعرض كله */
+        
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        height: 100vh;
+        color: white;
+        text-align: center;
+        position: relative;
+        overflow: hidden;
+    }
 
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            height: 100vh;
-            color: white;
-            text-align: center;
-            position: relative;
-            overflow: hidden;
-        }
 
         .particles {
             position: absolute;
