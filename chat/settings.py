@@ -92,7 +92,6 @@ CORS_ALLOW_ALL_ORIGINS = True
 ROOT_URLCONF = 'chat.urls'
 
 CSRF_TRUSTED_ORIGINS = [
-    f"https://{os.environ.get('RAILWAY_STATIC_URL', '')}"
     'https://web-production-21477.up.railway.app',
     "http://127.0.0.1:8000",
     "http://localhost:8000",
