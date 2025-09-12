@@ -58,29 +58,26 @@ WSGI_APPLICATION = "chat.wsgi.application"
 # WebSocket Redis setup - تم إصلاح التكوين
 
 redis_url = os.environ.get("REDIS_PUBLIC_URL")
-print(f"Redis URL: {redis_url}")
 
-try:
-    parsed_url = urllib.parse.urlparse(redis_url)
-    
-    CHANNEL_LAYERS = {
-        "default": {
-            "BACKEND": "channels_redis.core.RedisChannelLayer",
-            "CONFIG": {
-                "hosts": [redis_url],
-                "capacity": 1500,
-                "expiry": 10,
-            },
+# تحليل الرابط بشكل دقيق
+parsed_url = urllib.parse.urlparse(redis_url)
+
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {
+            "hosts": [{
+                "address": (
+                    parsed_url.hostname, 
+                    parsed_url.port
+                ),
+                "password": parsed_url.password,
+            }],
+            "capacity": 1500,
+            "expiry": 10,
         },
-    }
-except Exception as e:
-    print(f"Redis URL Error: {e}")
-    # fallback layer
-    CHANNEL_LAYERS = {
-        "default": {
-            "BACKEND": "channels.layers.InMemoryChannelLayer"
-        }
-    }
+    },
+}
 
 ASGI_APPLICATION = 'chat.asgi.application'  
 
