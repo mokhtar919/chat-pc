@@ -1,14 +1,17 @@
-from django.http import JsonResponse
 import json
+import mimetypes
+import os
+import re
+import time
+import uuid
+import random
+from django.conf import settings
+from django.http import JsonResponse, FileResponse, StreamingHttpResponse, Http404, HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from .models import Message, Chat, User
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.contrib.auth.hashers import make_password, check_password
-import time
-from django.views.decorators.csrf import csrf_exempt
-import uuid
-import random
 
 
 @csrf_exempt
@@ -38,6 +41,10 @@ def send_message(request, chat_id):
                 audio=audio,
                 video=video
             )
+
+            if message.video:
+                # التحقق من أن الفيديو تمت معالجته (ffmpeg signal) قبل إعادة الرابط
+                message.refresh_from_db()
 
             print("Message saved:", message.content)  # تأكيد حفظ الرسالة
             
@@ -152,6 +159,10 @@ def chat_detail(request, chat_id):  # chat_id هنا سيكون رقم المس�
             video=video
         )
 
+        if new_message.video:
+            # ضمان الحصول على رابط الفيديو بعد المعالجة بـ ffmpeg
+            new_message.refresh_from_db()
+
         # إذا كان طلب AJAX، أرجع JSON
         if is_ajax:
             response_data = {
@@ -198,7 +209,8 @@ def chat_detail(request, chat_id):  # chat_id هنا سيكون رقم المس�
         return JsonResponse({'new_messages': messages_data})
 
     # عرض صفحة المحادثة العادية (GET request)
-    messages_list = chat.message_set.all().order_by('timestamp')
+    messages_qs = chat.message_set.all().order_by('-timestamp')[:200]
+    messages_list = list(messages_qs)[::-1]
 
     return render(request, 'pages/chat_detail.html', {
         'chat': chat,
@@ -315,3 +327,71 @@ def search_user(request):
         return redirect('chat_detail', chat_id=chat.id)  # ✅ الذهاب للمحادثة دون تغيير المستخدم
 
     return render(request, 'pages/search_and_chat.html', {'user': user})
+
+
+def serve_media_file(request, path):
+    """خادم ملفات يدعم Range لتشغيل الصوت/الفيديو بدون إعادة التشغيل من البداية."""
+    media_root = settings.MEDIA_ROOT
+    full_path = os.path.join(media_root, path)
+
+    if not os.path.exists(full_path) or not os.path.isfile(full_path):
+        raise Http404("الملف غير موجود")
+
+    file_size = os.path.getsize(full_path)
+    content_type, encoding = mimetypes.guess_type(full_path)
+    content_type = content_type or "application/octet-stream"
+
+    range_header = request.headers.get("Range") or request.META.get("HTTP_RANGE")
+
+    if not range_header:
+        response = FileResponse(open(full_path, "rb"), content_type=content_type)
+        response["Accept-Ranges"] = "bytes"
+        response["Content-Length"] = str(file_size)
+        if encoding:
+            response["Content-Encoding"] = encoding
+        return response
+
+    range_match = re.match(r"bytes=(\d+)-(\d*)", range_header)
+    if not range_match:
+        response = FileResponse(open(full_path, "rb"), content_type=content_type)
+        response["Accept-Ranges"] = "bytes"
+        response["Content-Length"] = str(file_size)
+        if encoding:
+            response["Content-Encoding"] = encoding
+        return response
+
+    start = int(range_match.group(1))
+    end_str = range_match.group(2)
+    end = file_size - 1 if not end_str else min(int(end_str), file_size - 1)
+
+    if start >= file_size or start > end:
+        response = HttpResponse(status=416)
+        response["Content-Range"] = f"bytes */{file_size}"
+        return response
+
+    length = end - start + 1
+
+    def file_iterator(path, offset, length, chunk_size=8192):
+        with open(path, "rb") as f:
+            f.seek(offset)
+            remaining = length
+            while remaining > 0:
+                read_length = min(chunk_size, remaining)
+                data = f.read(read_length)
+                if not data:
+                    break
+                remaining -= len(data)
+                yield data
+
+    response = StreamingHttpResponse(
+        file_iterator(full_path, start, length),
+        status=206,
+        content_type=content_type
+    )
+    response["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+    response["Accept-Ranges"] = "bytes"
+    response["Content-Length"] = str(length)
+    if encoding:
+        response["Content-Encoding"] = encoding
+
+    return response

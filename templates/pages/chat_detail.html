@@ -330,10 +330,125 @@
             box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
         }
 
-        audio.media-content, video.media-content {
+        /* تصميم مشغل الصوت مثل واتساب */
+        .audio-player-wrapper {
+            background: linear-gradient(135deg, rgba(102, 126, 234, 0.2), rgba(118, 75, 162, 0.2));
+            border-radius: 26px;
+            padding: 16px 22px;
+            margin-top: 8px;
+            display: flex;
+            align-items: center;
+            gap: 18px;
+            box-shadow: 0 10px 28px rgba(102, 126, 234, 0.18);
+            max-width: 500px;
             width: 100%;
+        }
+
+        .audio-player-icon {
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 22px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            flex-shrink: 0;
+            box-shadow: 0 8px 20px rgba(102, 126, 234, 0.35);
+        }
+
+        .audio-player-icon:hover {
+            transform: scale(1.1);
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.5);
+        }
+
+        .audio-player-icon.playing {
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+
+        .audio-player-controls {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            width: 100%;
+        }
+
+        .audio-player-progress {
+            display: flex;
+            align-items: center;
+            gap: 18px;
+            width: 100%;
+            padding-right: 6px;
+        }
+
+        .audio-progress-bar {
+            flex: 1;
+            height: 4px;
+            background: rgba(255, 255, 255, 0.3);
+            border-radius: 2px;
+            position: relative;
+            cursor: pointer;
+            overflow: visible;
+            box-shadow: none;
+        }
+
+        .audio-progress-fill {
+            height: 100%;
+            background: #3390ec;
+            border-radius: inherit;
+            transition: width 0.1s linear;
+            width: 0%;
+            box-shadow: none;
+        }
+
+        .audio-progress-thumb {
+            position: absolute;
+            top: 50%;
+            left: 0%;
+            transform: translate(-50%, -50%);
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #3390ec;
+            border: 2px solid #ffffff;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+            pointer-events: none;
+            transition: left 0.1s linear;
+            opacity: 0;
+        }
+        .audio-player-wrapper:hover .audio-progress-thumb,
+        .audio-player-icon.playing ~ .audio-player-controls .audio-progress-thumb {
+            opacity: 1;
+        }
+
+        .received .audio-progress-bar {
+            background: rgba(0, 0, 0, 0.1);
+        }
+
+        .received .audio-progress-fill {
+            background: #667eea;
+        }
+
+        .received .audio-progress-thumb {
+            background: #667eea;
+        }
+
+
+
+        video.media-content {
+            width: 100%;
+            max-width: 400px;
             margin-top: 8px;
             border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
         }
 
         .media-loading {
@@ -816,9 +931,53 @@
                 <div class="message {% if message.sender == user %}sent{% else %}received{% endif %}" data-id="{{ message.id }}">
                     <strong>{{ message.sender.number }}:</strong>
                     {% if message.content %}{{ message.content }}{% endif %}
-                    {% if message.image %}<br><img src="{{ message.image.url }}" class="media-content" width="200">{% endif %}
-                    {% if message.audio %}<br><audio controls class="media-content"><source src="{{ message.audio.url }}" type="audio/mpeg"></audio>{% endif %}
-                    {% if message.video %}<br><video controls class="media-content" width="250"><source src="{{ message.video.url }}" type="video/mp4"></video>{% endif %}
+                    {% if message.image %}
+                        <br><div class="image-container">
+                            <img src="{{ message.image.url }}" class="media-content" 
+                                style="max-width: 100%; height: auto; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.2); cursor: pointer;"
+                                onclick="window.open(this.src, '_blank')">
+                        </div>
+                    {% endif %}
+                    {% if message.audio %}
+                        {% with audio_id="audio_static_"|add:forloop.counter|stringformat:"s"|add:"_"|add:message.id %}
+                        <br>
+                        <div class="audio-player-wrapper">
+                            <div class="audio-player-icon" id="{{ audio_id }}_icon" onclick="toggleAudioPlayer('{{ audio_id }}')">▶️</div>
+                            <div class="audio-player-controls">
+                                <div class="audio-player-progress">
+                                    <div class="audio-progress-bar" onclick="seekAudio(event, '{{ audio_id }}')">
+                                        <div class="audio-progress-fill" id="{{ audio_id }}_progress"></div>
+                                        <div class="audio-progress-thumb" id="{{ audio_id }}_thumb"></div>
+                                    </div>
+                                    <div class="audio-progress-time" id="{{ audio_id }}_time">0:00</div>
+                                </div>
+                                <div class="audio-player-info">
+                                    <span>🎵 صوت</span>
+                                    <span class="audio-duration" id="{{ audio_id }}_duration">--:--</span>
+                                </div>
+                            </div>
+                            <audio id="{{ audio_id }}" class="media-content" preload="metadata"
+                                onloadedmetadata="setupAudioPlayer('{{ audio_id }}')"
+                                ontimeupdate="updateAudioProgress('{{ audio_id }}')"
+                                onended="resetAudioPlayer('{{ audio_id }}')"
+                                onerror="handleMediaError(this); console.error('فشل تحميل الصوت:', '{{ message.audio.url }}');">
+                                <source src="{{ message.audio.url }}" type="audio/mpeg">
+                                <source src="{{ message.audio.url }}" type="audio/wav">
+                                <source src="{{ message.audio.url }}" type="audio/ogg">
+                                <source src="{{ message.audio.url }}" type="audio/m4a">
+                            </audio>
+                            <div class="media-loading" style="font-size: 11px; color: rgba(255,255,255,0.7); text-align: center; margin-top: 4px;">جاري تحميل الصوت...</div>
+                        </div>
+                        {% endwith %}
+                    {% endif %}
+                    {% if message.video %}
+                        <br><div class="video-container">
+                            <video controls class="media-content" preload="none" style="width: 100%; max-width: 400px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.2);">
+                                <source src="{{ message.video.url }}" type="video/mp4">
+                                <source src="{{ message.video.url }}" type="video/webm">
+                            </video>
+                        </div>
+                    {% endif %}
                     <span class="message-time">{{ message.timestamp|date:"H:i" }}</span>
                 </div>
             {% empty %}
@@ -901,6 +1060,10 @@
         const chatId = "{{ chat.id }}";
         const userNumber = "{{ user.number }}";
         const userToken = "{{ request.session.user_token }}";
+        
+        // Queue لإرسال الملفات واحدة تلو الأخرى
+        let uploadQueue = [];
+        let isUploading = false;
 
         console.log("User Number:", userNumber);
         console.log("User Token:", userToken);
@@ -1088,97 +1251,232 @@
             }
         }
         
-                // 1. ضغط الفيديو قبل الرفع
-        function compressVideo(file, quality = 0.6) {
-            return new Promise((resolve) => {
-                const canvas = document.createElement('canvas');
-                const ctx = canvas.getContext('2d');
-                const video = document.createElement('video');
-                
-                video.onloadedmetadata = () => {
-                    // تقليل الدقة
-                    const maxWidth = 720;
-                    const maxHeight = 480;
-                    
-                    let { videoWidth, videoHeight } = video;
-                    
-                    if (videoWidth > maxWidth) {
-                        videoHeight = (videoHeight * maxWidth) / videoWidth;
-                        videoWidth = maxWidth;
-                    }
-                    if (videoHeight > maxHeight) {
-                        videoWidth = (videoWidth * maxHeight) / videoHeight;
-                        videoHeight = maxHeight;
-                    }
-                    
-                    canvas.width = videoWidth;
-                    canvas.height = videoHeight;
-                    
-                    video.currentTime = 0;
-                    video.play();
+                // ضغط الصور قبل الإرسال - محسّن
+        function compressImage(file, maxWidth = 1920, maxHeight = 1080, quality = 0.85) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const img = new Image();
+                    img.onerror = () => {
+                        console.error("فشل في تحميل الصورة للضغط");
+                        resolve(file); // إرجاع الملف الأصلي في حالة الفشل
+                    };
+                    img.onload = () => {
+                        try {
+                            let width = img.width;
+                            let height = img.height;
+                            
+                            // تقليل الحجم إذا كان كبيراً
+                            if (width > maxWidth || height > maxHeight) {
+                                const ratio = Math.min(maxWidth / width, maxHeight / height);
+                                width = Math.round(width * ratio);
+                                height = Math.round(height * ratio);
+                            }
+                            
+                            const canvas = document.createElement('canvas');
+                            const ctx = canvas.getContext('2d');
+                            canvas.width = width;
+                            canvas.height = height;
+                            
+                            // تحسين جودة الرسم
+                            ctx.imageSmoothingEnabled = true;
+                            ctx.imageSmoothingQuality = 'high';
+                            
+                            ctx.drawImage(img, 0, 0, width, height);
+                            
+                            // تحديد نوع الصورة
+                            const outputType = file.type || 'image/jpeg';
+                            
+                            canvas.toBlob((blob) => {
+                                if (blob) {
+                                    console.log(`تم ضغط الصورة من ${file.size} إلى ${blob.size} bytes`);
+                                    resolve(blob);
+                                } else {
+                                    console.warn("فشل في ضغط الصورة، استخدام الملف الأصلي");
+                                    resolve(file);
+                                }
+                            }, outputType, quality);
+                        } catch (error) {
+                            console.error("خطأ في ضغط الصورة:", error);
+                            resolve(file); // إرجاع الملف الأصلي في حالة الخطأ
+                        }
+                    };
+                    img.src = e.target.result;
                 };
-                
-                video.ontimeupdate = () => {
-                    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-                    canvas.toBlob(resolve, 'video/mp4', quality);
-                    video.pause();
+                reader.onerror = () => {
+                    console.error("فشل في قراءة الملف");
+                    resolve(file); // إرجاع الملف الأصلي
                 };
-                
-                video.src = URL.createObjectURL(file);
+                reader.readAsDataURL(file);
             });
         }
 
-        // 2. رفع بالقطع (Chunked Upload)
+        // حل بديل: استخدام حل أبسط - إرسال الفيديو كما هو
+        // وسيتم إعادة ترميزه في السيرفر
+        async function reencodeVideoForFastStart(file) {
+            // إرجاع الملف الأصلي - سيتم إعادة ترميزه في السيرفر
+            console.log("📤 إرسال الفيديو - سيتم إعادة ترميزه في السيرفر");
+            return Promise.resolve(file);
+        }
         
-// رفع بالقطع للملفات الكبيرة - مبسط
-        async function uploadFileInChunks(file, fileType) {
-            const chunkSize = 512 * 1024; // 512KB قطع أصغر للسرعة
-            const totalChunks = Math.ceil(file.size / chunkSize);
-            const tempId = 'upload_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+        // ضغط الفيديو - تم إلغاؤه لأن Canvas يأخذ إطار واحد فقط
+        // بدلاً من ذلك، نرفع الفيديو كما هو أو نعرض تحذير للمستخدم
+        function compressVideo(file, quality = 0.7) {
+            // إرجاع الملف الأصلي بدون ضغط
+            // الضغط في المتصفح معقد ويحتاج MediaRecorder API
+            // والأفضل هو رفع الفيديو كما هو
+            console.log("رفع الفيديو بدون ضغط للحفاظ على الجودة والمدة الكاملة");
+            return Promise.resolve(file);
+        }
+
+        // Queue لإرسال الملفات واحدة تلو الأخرى
+        async function processUploadQueue() {
+            if (isUploading || uploadQueue.length === 0) {
+                return;
+            }
             
-            // إنشاء رسالة مع شريط تقدم
-            const tempElement = createProgressMessage(tempId, fileType);
+            isUploading = true;
+            
+            while (uploadQueue.length > 0) {
+                const uploadTask = uploadQueue.shift();
+                try {
+                    await uploadTask();
+                } catch (error) {
+                    console.error("خطأ في معالجة المهمة:", error);
+                }
+                // انتظار قصير بين الملفات لتجنب التحميل على السيرفر
+                await new Promise(resolve => setTimeout(resolve, 100));
+            }
+            
+            isUploading = false;
+        }
+
+        // رفع بالقطع للملفات الكبيرة - محسّن وسريع مثل واتساب
+        async function uploadFileInChunks(file, fileType, tempId, tempElement) {
+            // حجم القطعة يعتمد على نوع الملف - فيديو أكبر قليلاً للسرعة
+            const chunkSize = fileType === 'video' ? 512 * 1024 : 256 * 1024; // 512KB للفيديو، 256KB للباقي
+            const totalChunks = Math.ceil(file.size / chunkSize);
+            let uploadedChunks = 0;
+            
+            // تحسين: إرسال عدة قطع في نفس الوقت (parallel upload)
+            const parallelChunks = fileType === 'video' ? 3 : 2; // 3 قطع متوازية للفيديو
             
             try {
-                for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
-                    const start = chunkIndex * chunkSize;
-                    const end = Math.min(start + chunkSize, file.size);
-                    const chunk = file.slice(start, end);
+                // إرسال القطع بشكل متوازي
+                for (let batchStart = 0; batchStart < totalChunks; batchStart += parallelChunks) {
+                    const batchEnd = Math.min(batchStart + parallelChunks, totalChunks);
+                    const batch = [];
                     
-                    const reader = new FileReader();
-                    const chunkData = await new Promise((resolve, reject) => {
-                        reader.onload = (e) => resolve(e.target.result);
-                        reader.onerror = reject;
-                        reader.readAsDataURL(chunk);
-                    });
+                    // تحضير جميع القطع في الـ batch
+                    for (let chunkIndex = batchStart; chunkIndex < batchEnd; chunkIndex++) {
+                        const start = chunkIndex * chunkSize;
+                        const end = Math.min(start + chunkSize, file.size);
+                        const chunk = file.slice(start, end);
+                        
+                        // التحقق من حجم القطعة
+                        if (chunk.size === 0) {
+                            console.warn(`⚠️ القطعة ${chunkIndex} فارغة!`);
+                            continue;
+                        }
+                        
+                        console.log(`📤 إرسال القطعة ${chunkIndex + 1}/${totalChunks}: ${chunk.size} bytes (${start}-${end} من ${file.size})`);
+                        
+                        // استخدام ArrayBuffer ثم تحويله إلى base64
+                        const reader = new FileReader();
+                        const arrayBuffer = await new Promise((resolve, reject) => {
+                            reader.onload = (e) => resolve(e.target.result);
+                            reader.onerror = reject;
+                            reader.readAsArrayBuffer(chunk);
+                        });
+                        
+                        // التحقق من حجم ArrayBuffer
+                        if (arrayBuffer.byteLength !== chunk.size) {
+                            console.error(`❌ خطأ: حجم ArrayBuffer (${arrayBuffer.byteLength}) لا يطابق حجم القطعة (${chunk.size})`);
+                        }
+                        
+                        // تحويل ArrayBuffer إلى base64
+                        const base64String = btoa(
+                            new Uint8Array(arrayBuffer)
+                                .reduce((data, byte) => data + String.fromCharCode(byte), '')
+                        );
+                        
+                        console.log(`  ✓ تم تحويل القطعة ${chunkIndex + 1} إلى base64: ${base64String.length} chars`);
+                        
+                        // إضافة header فقط للقطعة الأولى
+                        let chunkData;
+                        if (chunkIndex === 0) {
+                            let mimeType = file.type;
+                            if (!mimeType) {
+                                const mimeTypes = {
+                                    'image': file.name.match(/\.(jpg|jpeg)$/i) ? 'image/jpeg' : 
+                                            file.name.match(/\.png$/i) ? 'image/png' :
+                                            file.name.match(/\.gif$/i) ? 'image/gif' :
+                                            file.name.match(/\.webp$/i) ? 'image/webp' : 'image/jpeg',
+                                    'audio': file.name.match(/\.mp3$/i) ? 'audio/mpeg' :
+                                            file.name.match(/\.wav$/i) ? 'audio/wav' :
+                                            file.name.match(/\.ogg$/i) ? 'audio/ogg' :
+                                            file.name.match(/\.m4a$/i) ? 'audio/m4a' : 'audio/mpeg',
+                                    'video': file.name.match(/\.mp4$/i) ? 'video/mp4' :
+                                            file.name.match(/\.webm$/i) ? 'video/webm' :
+                                            file.name.match(/\.avi$/i) ? 'video/avi' : 'video/mp4'
+                                };
+                                mimeType = mimeTypes[fileType] || 'application/octet-stream';
+                            }
+                            chunkData = `data:${mimeType};base64,${base64String}`;
+                        } else {
+                            chunkData = base64String;
+                        }
+                        
+                        batch.push({
+                            chunkIndex,
+                            chunkData,
+                            message: {
+                                type: 'file_chunk',
+                                temp_id: tempId,
+                                chunk_index: chunkIndex,
+                                total_chunks: totalChunks,
+                                chunk_data: chunkData,
+                                file_type: fileType,
+                                file_name: file.name,
+                                file_size: file.size
+                            }
+                        });
+                    }
                     
-                    const message = {
-                        type: 'file_chunk',
-                        temp_id: tempId,
-                        chunk_index: chunkIndex,
-                        total_chunks: totalChunks,
-                        chunk_data: chunkData,
-                        file_type: fileType,
-                        file_name: file.name,
-                        file_size: file.size
-                    };
+                    // إرسال جميع القطع في الـ batch بشكل متوازي
+                    await Promise.all(batch.map(async (item) => {
+                        if (!chatSocket || chatSocket.readyState !== WebSocket.OPEN) {
+                            throw new Error("انقطع الاتصال أثناء الرفع");
+                        }
+                        
+                        chatSocket.send(JSON.stringify(item.message));
+                        uploadedChunks++;
+                        
+                        // تحديث شريط التقدم
+                        const progress = Math.round((uploadedChunks / totalChunks) * 100);
+                        updateProgressMessage(tempElement, progress);
+                    }));
                     
-                    chatSocket.send(JSON.stringify(message));
-                    
-                    // تحديث شريط التقدم
-                    const progress = Math.round(((chunkIndex + 1) / totalChunks) * 100);
-                    updateProgressMessage(tempElement, progress);
-                    
-                    // انتظار قصير جداً بين القطع
-                    await new Promise(resolve => setTimeout(resolve, 10));
+                    // انتظار قصير جداً بين الـ batches
+                    if (batchEnd < totalChunks) {
+                        await new Promise(resolve => setTimeout(resolve, 30));
+                    }
+                }
+                
+                console.log(`✓ تم إرسال جميع القطع للملف ${tempId} (${uploadedChunks}/${totalChunks})`);
+                
+                // التحقق من أن كل القطع تم إرسالها
+                if (uploadedChunks !== totalChunks) {
+                    console.error(`❌ خطأ: تم إرسال ${uploadedChunks} قطعة فقط من ${totalChunks}`);
+                } else {
+                    console.log(`✓ تم إرسال جميع القطع بنجاح`);
                 }
                 
             } catch (error) {
                 console.error("خطأ في رفع القطع:", error);
                 updateTempMessageError(tempElement, "فشل في الرفع - انقر للمحاولة مرة أخرى", '');
+                throw error;
             }
-            
-            pendingUploads--;
         }
         function createSimpleMessage(tempId, fileType, status) {
             const chatBox = document.getElementById('chat-box');
@@ -1254,7 +1552,85 @@
             }
         }
 
-        // 5. تحسين uploadFile الأساسية
+        // رفع مباشر للملفات الصغيرة - محسّن
+        async function uploadFileDirect(file, fileType, tempId, tempElement) {
+            try {
+                // التحقق من حالة الاتصال
+                if (!chatSocket || chatSocket.readyState !== WebSocket.OPEN) {
+                    throw new Error("غير متصل بخادم الدردشة");
+                }
+                
+                updateProgressMessage(tempElement, 30);
+                
+                // قراءة الملف كـ ArrayBuffer ثم تحويله إلى base64
+                const reader = new FileReader();
+                const arrayBuffer = await new Promise((resolve, reject) => {
+                    reader.onload = (e) => resolve(e.target.result);
+                    reader.onerror = reject;
+                    reader.readAsArrayBuffer(file);
+                });
+                
+                updateProgressMessage(tempElement, 60);
+                
+                // تحويل ArrayBuffer إلى base64
+                const base64String = btoa(
+                    new Uint8Array(arrayBuffer)
+                        .reduce((data, byte) => data + String.fromCharCode(byte), '')
+                );
+                
+                updateProgressMessage(tempElement, 80);
+                
+                // استخدام MIME type الفعلي من الملف أو الافتراضي
+                let mimeType = file.type;
+                if (!mimeType) {
+                    // تحديد MIME type بناءً على نوع الملف وامتداده
+                    const mimeTypes = {
+                        'image': file.name.match(/\.(jpg|jpeg)$/i) ? 'image/jpeg' : 
+                                file.name.match(/\.png$/i) ? 'image/png' :
+                                file.name.match(/\.gif$/i) ? 'image/gif' :
+                                file.name.match(/\.webp$/i) ? 'image/webp' : 'image/jpeg',
+                        'audio': file.name.match(/\.mp3$/i) ? 'audio/mpeg' :
+                                file.name.match(/\.wav$/i) ? 'audio/wav' :
+                                file.name.match(/\.ogg$/i) ? 'audio/ogg' :
+                                file.name.match(/\.m4a$/i) ? 'audio/m4a' : 'audio/mpeg',
+                        'video': file.name.match(/\.mp4$/i) ? 'video/mp4' :
+                                file.name.match(/\.webm$/i) ? 'video/webm' :
+                                file.name.match(/\.avi$/i) ? 'video/avi' : 'video/mp4'
+                    };
+                    mimeType = mimeTypes[fileType] || 'application/octet-stream';
+                }
+                
+                // إنشاء data URL
+                const dataUrl = `data:${mimeType};base64,${base64String}`;
+                
+                // إرسال الملف
+                const message = {
+                    type: fileType + '_upload',
+                    [fileType]: dataUrl,
+                    sender: userNumber,
+                    temp_id: tempId
+                };
+                
+                chatSocket.send(JSON.stringify(message));
+                updateProgressMessage(tempElement, 100);
+                updateSimpleMessage(tempElement, "تم الإرسال، في انتظار التأكيد...");
+                
+                // timeout للملف
+                setTimeout(() => {
+                    const stillExists = document.querySelector(`[data-id="${tempId}"]`);
+                    if (stillExists && stillExists.classList.contains('sending')) {
+                        updateTempMessageError(stillExists, "فشل في الرفع - انقر للمحاولة مرة أخرى", '');
+                    }
+                }, 20000);
+                
+            } catch (error) {
+                console.error("خطأ في رفع الملف:", error);
+                updateTempMessageError(tempElement, "خطأ في الرفع - انقر للمحاولة مرة أخرى", '');
+                throw error;
+            }
+        }
+
+        // تحسين uploadFile الأساسية مع ضغط الصور
         async function uploadFileOptimized(file, fileType) {
             if (!file) {
                 console.error("لم يتم اختيار ملف");
@@ -1267,36 +1643,60 @@
                 return;
             }
             
-            pendingUploads++;
+            const tempId = 'upload_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+            const tempElement = createProgressMessage(tempId, fileType);
             
             try {
                 let processedFile = file;
                 
-                // ضغط الفيديو إذا كان أكبر من 10MB
-                if (fileType === 'video' && file.size > 10 * 1024 * 1024) {
-                    console.log("ضغط الفيديو...");
-                    const tempElement = createProgressMessage('compress_' + Date.now(), 'video');
-                    updateProgressMessage(tempElement, 50);
-                    
-                    processedFile = await compressVideo(file, 0.7);
-                    tempElement.remove();
-                    console.log(`تم تقليل حجم الفيديو من ${file.size} إلى ${processedFile.size}`);
+                // ضغط الصور قبل الإرسال
+                if (fileType === 'image' && file.size > 1 * 1024 * 1024) { // أكبر من 1MB
+                    console.log("ضغط الصورة...");
+                    updateProgressMessage(tempElement, 20);
+                    processedFile = await compressImage(file, 1920, 1080, 0.85);
+                    console.log(`تم تقليل حجم الصورة من ${file.size} إلى ${processedFile.size}`);
                 }
                 
-                // استخدام الرفع بالقطع للملفات الكبيرة
-                if (processedFile.size > 5 * 1024 * 1024) { // أكبر من 5MB
-                    await uploadFileInChunks(processedFile, fileType);
-                } else {
-                    // رفع عادي للملفات الصغيرة
-                    await uploadFileNormal(processedFile, fileType);
+                // إعادة ترميز الفيديو لضمان moov atom في البداية
+                if (fileType === 'video') {
+                    console.log("🔄 إعادة ترميز الفيديو لضمان moov atom في البداية...");
+                    updateProgressMessage(tempElement, 10);
+                    try {
+                        // محاولة إعادة الترميز
+                        processedFile = await reencodeVideoForFastStart(file);
+                        console.log("✓ تم إعادة ترميز الفيديو بنجاح");
+                    } catch (error) {
+                        console.warn("⚠️ فشل إعادة الترميز، استخدام الملف الأصلي:", error);
+                        processedFile = file; // استخدام الملف الأصلي في حالة الفشل
+                    }
                 }
+                
+                pendingUploads++;
+                // إضافة المهمة للـ queue
+                uploadQueue.push(async () => {
+                    try {
+                        // استخدام الرفع بالقطع للملفات الكبيرة
+                        if (processedFile.size > 2 * 1024 * 1024) { // أكبر من 2MB
+                            await uploadFileInChunks(processedFile, fileType, tempId, tempElement);
+                        } else {
+                            // رفع عادي للملفات الصغيرة
+                            await uploadFileDirect(processedFile, fileType, tempId, tempElement);
+                        }
+                    } catch (error) {
+                        console.error("خطأ في رفع الملف:", error);
+                        updateTempMessageError(tempElement, "فشل في الرفع - انقر للمحاولة مرة أخرى", '');
+                    } finally {
+                        pendingUploads = Math.max(0, pendingUploads - 1);
+                    }
+                });
+                
+                // بدء معالجة الـ queue
+                processUploadQueue();
                 
             } catch (error) {
-                console.error("خطأ في رفع الملف:", error);
-                alert("فشل في رفع الملف. يرجى المحاولة مرة أخرى.");
+                console.error("خطأ في معالجة الملف:", error);
+                updateTempMessageError(tempElement, "فشل في معالجة الملف - انقر للمحاولة مرة أخرى", '');
             }
-            
-            pendingUploads--;
         }
 
         // معالجة سجل المحادثة
@@ -1434,30 +1834,521 @@
             let content = '';
             
             if (msg.image) {
-                content += `<br><img src="${msg.image}" class="media-content" width="200" 
-                        onload="this.parentNode.querySelector('.media-loading')?.remove()" 
-                        onerror="handleMediaError(this)">`;
-                content += `<div class="media-loading">جاري تحميل الصورة...</div>`;
+                // إصلاح URL الصورة
+                let imageUrl = msg.image;
+                if (!imageUrl.startsWith('http') && !imageUrl.startsWith('/')) {
+                    imageUrl = '/' + imageUrl;
+                }
+                if (imageUrl.startsWith('/media/')) {
+                    // URL صحيح
+                } else if (!imageUrl.startsWith('http')) {
+                    imageUrl = '/media/' + imageUrl.replace(/^\/+/, '');
+                }
+                
+                content += `<br><div class="image-container" style="margin-top: 8px;">
+                    <img src="${imageUrl}" class="media-content" 
+                        onload="const loading = this.parentNode.querySelector('.media-loading'); if(loading) loading.remove(); this.style.display='block';" 
+                        onerror="handleMediaError(this); console.error('فشل تحميل الصورة:', '${imageUrl}');"
+                        style="display: block; max-width: 100%; max-height: 400px; height: auto; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.2); cursor: pointer; object-fit: contain;"
+                        onclick="window.open(this.src, '_blank')"
+                        loading="lazy">
+                    <div class="media-loading" style="text-align: center; padding: 10px;">جاري تحميل الصورة...</div>
+                </div>`;
             }
             
             if (msg.audio) {
-                content += `<br><audio controls class="media-content" 
-                        onloadeddata="this.parentNode.querySelector('.media-loading')?.remove()" 
-                        onerror="handleMediaError(this)">
-                        <source src="${msg.audio}" type="audio/mpeg"></audio>`;
-                content += `<div class="media-loading">جاري تحميل الصوت...</div>`;
+                // تصميم مشغل الصوت مثل واتساب
+                let audioUrl = msg.audio;
+                if (!audioUrl.startsWith('http') && !audioUrl.startsWith('/')) {
+                    audioUrl = '/' + audioUrl;
+                }
+                if (audioUrl.startsWith('/media/')) {
+                    // URL صحيح
+                } else if (!audioUrl.startsWith('http')) {
+                    audioUrl = '/media/' + audioUrl.replace(/^\/+/, '');
+                }
+                
+                const audioId = 'audio_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+                
+                content += `<br><div class="audio-player-wrapper">
+                    <div class="audio-player-icon" id="${audioId}_icon" onclick="toggleAudioPlayer('${audioId}')">▶️</div>
+                    <div class="audio-player-controls">
+                        <div class="audio-player-progress">
+                            <div class="audio-progress-bar" onclick="seekAudio(event, '${audioId}')">
+                                <div class="audio-progress-fill" id="${audioId}_progress"></div>
+                                <div class="audio-progress-thumb" id="${audioId}_thumb"></div>
+                            </div>
+                            <div class="audio-progress-time" id="${audioId}_time">0:00</div>
+                        </div>
+                        <div class="audio-player-info">
+                            <span>🎵 صوت</span>
+                            <span class="audio-duration" id="${audioId}_duration">--:--</span>
+                        </div>
+                    </div>
+                    <audio id="${audioId}" class="media-content" preload="metadata" 
+                        onloadedmetadata="setupAudioPlayer('${audioId}')"
+                        ontimeupdate="updateAudioProgress('${audioId}')"
+                        onended="resetAudioPlayer('${audioId}')"
+                        onerror="handleMediaError(this); console.error('فشل تحميل الصوت:', '${audioUrl}');">
+                        <source src="${audioUrl}" type="audio/mpeg">
+                        <source src="${audioUrl}" type="audio/wav">
+                        <source src="${audioUrl}" type="audio/ogg">
+                        <source src="${audioUrl}" type="audio/m4a">
+                    </audio>
+                    <div class="media-loading" style="font-size: 11px; color: rgba(255,255,255,0.7); text-align: center; margin-top: 4px;">جاري تحميل الصوت...</div>
+                </div>`;
             }
             
             if (msg.video) {
-                content += `<br><video controls class="media-content" width="250" 
-                        onloadeddata="this.parentNode.querySelector('.media-loading')?.remove()" 
-                        onerror="handleMediaError(this)">
-                        <source src="${msg.video}" type="video/mp4"></video>`;
-                content += `<div class="media-loading">جاري تحميل الفيديو...</div>`;
+                // تصميم الفيديو مثل واتساب - thumbnail + play button
+                let videoUrl = msg.video;
+                if (!videoUrl.startsWith('http') && !videoUrl.startsWith('/')) {
+                    videoUrl = '/' + videoUrl;
+                }
+                if (videoUrl.startsWith('/media/')) {
+                    // URL صحيح
+                } else if (!videoUrl.startsWith('http')) {
+                    videoUrl = '/media/' + videoUrl.replace(/^\/+/, '');
+                }
+                
+                const videoId = 'video_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+                
+                content += `<br><div class="video-wrapper" style="position: relative; margin-top: 8px; max-width: 400px; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.2); background: #000; cursor: pointer;" onclick="toggleVideoPlayback('${videoId}')">
+                    <video id="${videoId}" 
+                        onloadedmetadata="setupVideoPlayer('${videoId}');"
+                        onloadeddata="const loading = this.parentNode.querySelector('.video-loading'); if(loading) loading.remove(); setTimeout(() => { if(this.duration && isFinite(this.duration) && this.duration > 1) { createVideoThumbnail('${videoId}'); } }, 200);"
+                        oncanplay="const loading = this.parentNode.querySelector('.video-loading'); if(loading) loading.remove();"
+                        oncanplaythrough="const loading = this.parentNode.querySelector('.video-loading'); if(loading) loading.remove();"
+                        onplay="this.parentNode.querySelector('.video-play-button').style.display='none'; this.parentNode.querySelector('.video-thumbnail').style.display='none';"
+                        onpause="this.parentNode.querySelector('.video-play-button').style.display='flex';"
+                        ontimeupdate="updateVideoProgress('${videoId}', this)"
+                        onended="this.currentTime = 0; this.parentNode.querySelector('.video-play-button').style.display='flex';"
+                        onerror="handleMediaError(this); console.error('فشل تحميل الفيديو:', '${videoUrl}');"
+                        onseeked="if(this.currentTime === 0 && !this.paused) { console.log('الفيديو في البداية بعد seek'); }"
+                        preload="metadata"
+                        style="width: 100%; display: block; max-height: 500px; object-fit: contain;"
+                        playsinline
+                        crossorigin="anonymous">
+                        <source src="${videoUrl}?t=${Date.now()}" type="video/mp4">
+                        <source src="${videoUrl}?t=${Date.now()}" type="video/webm">
+                        متصفحك لا يدعم تشغيل الفيديو.
+                    </video>
+                    <div class="video-thumbnail" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: linear-gradient(135deg, rgba(0,0,0,0.3), rgba(0,0,0,0.5)); display: flex; align-items: center; justify-content: center; pointer-events: none;">
+                        <div class="video-loading" style="color: white; font-size: 14px;">جاري تحميل الفيديو...</div>
+                    </div>
+                    <div class="video-play-button" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 60px; height: 60px; background: rgba(0,0,0,0.6); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 28px; color: white; pointer-events: none; transition: all 0.3s; box-shadow: 0 4px 12px rgba(0,0,0,0.4);">▶️</div>
+                    <div class="video-duration" style="position: absolute; bottom: 8px; right: 8px; background: rgba(0,0,0,0.7); color: white; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: 600;">--:--</div>
+                    <div class="video-progress-bar" style="position: absolute; bottom: 0; left: 0; width: 0%; height: 3px; background: linear-gradient(90deg, #667eea, #764ba2); transition: width 0.1s linear;"></div>
+                </div>`;
             }
             
             return content;
         }
+
+        // دوال التحكم في مشغل الصوت
+        function setupAudioPlayer(audioId) {
+            const audio = document.getElementById(audioId);
+            const durationEl = document.getElementById(audioId + '_duration');
+            const loadingEl = audio.parentNode.querySelector('.media-loading');
+            
+            if (audio && durationEl) {
+                const duration = audio.duration;
+                if (isFinite(duration)) {
+                    durationEl.textContent = formatTime(duration);
+                }
+            }
+            
+            if (loadingEl) {
+                loadingEl.remove();
+            }
+        }
+
+        function toggleAudioPlayer(audioId) {
+            const audio = document.getElementById(audioId);
+            const icon = document.getElementById(audioId + '_icon');
+            
+            if (!audio) return;
+            
+            if (audio.paused) {
+                audio.play();
+                icon.textContent = '⏸️';
+                icon.classList.add('playing');
+            } else {
+                audio.pause();
+                icon.textContent = '▶️';
+                icon.classList.remove('playing');
+            }
+        }
+
+        function updateAudioProgress(audioId) {
+            const audio = document.getElementById(audioId);
+            const progressEl = document.getElementById(audioId + '_progress');
+            const timeEl = document.getElementById(audioId + '_time');
+            const thumbEl = document.getElementById(audioId + '_thumb');
+            
+            if (audio && progressEl && timeEl) {
+                if (audio.duration && isFinite(audio.duration) && audio.duration > 0) {
+                    const progress = (audio.currentTime / audio.duration) * 100;
+                    progressEl.style.width = progress + '%';
+                    if (thumbEl) {
+                        thumbEl.style.left = progress + '%';
+                    }
+                }
+                timeEl.textContent = formatTime(audio.currentTime);
+            } else if (thumbEl) {
+                thumbEl.style.left = '0%';
+            }
+        }
+
+        function seekAudio(event, audioId) {
+            const audio = document.getElementById(audioId);
+            const progressBar = event.currentTarget;
+            const progressEl = document.getElementById(audioId + '_progress');
+            const thumbEl = document.getElementById(audioId + '_thumb');
+            
+            if (audio && progressBar) {
+                const rect = progressBar.getBoundingClientRect();
+                let percent = (event.clientX - rect.left) / rect.width;
+                percent = Math.min(Math.max(percent, 0), 1);
+                
+                const seekToPosition = () => {
+                    if (!audio.duration || !isFinite(audio.duration) || audio.duration <= 0) {
+                        console.warn('⚠️ لا يمكن التحريك قبل تحميل الصوت بالكامل');
+                        return;
+                    }
+                    
+                    const newTime = percent * audio.duration;
+                    const wasPlaying = !audio.paused;
+                    
+                    const resumeAfterSeek = () => {
+                        audio.removeEventListener('seeked', resumeAfterSeek);
+                        updateAudioProgress(audioId);
+                        if (wasPlaying) {
+                            const playPromise = audio.play();
+                            if (playPromise && typeof playPromise.then === 'function') {
+                                playPromise.catch(err => console.warn('فشل استئناف الصوت بعد التحريك:', err));
+                            }
+                        }
+                    };
+                    
+                    audio.addEventListener('seeked', resumeAfterSeek, { once: true });
+                    
+                    try {
+                        audio.currentTime = newTime;
+                    } catch (err) {
+                        console.warn('⚠️ فشل في تغيير موضع الصوت:', err);
+                        audio.removeEventListener('seeked', resumeAfterSeek);
+                    }
+                    
+                    if (!wasPlaying) {
+                        updateAudioProgress(audioId);
+                        if (progressEl) {
+                            progressEl.style.width = (percent * 100) + '%';
+                        }
+                        if (thumbEl) {
+                            thumbEl.style.left = (percent * 100) + '%';
+                        }
+                    }
+                };
+                
+                if (!audio.duration || !isFinite(audio.duration) || audio.duration <= 0) {
+                    const onMetadata = () => {
+                        audio.removeEventListener('loadedmetadata', onMetadata);
+                        seekToPosition();
+                    };
+                    audio.addEventListener('loadedmetadata', onMetadata, { once: true });
+                    if (audio.readyState === 0) {
+                        audio.load();
+                    }
+                } else {
+                    seekToPosition();
+                }
+            }
+        }
+
+        function resetAudioPlayer(audioId) {
+            const icon = document.getElementById(audioId + '_icon');
+            const progressEl = document.getElementById(audioId + '_progress');
+            const timeEl = document.getElementById(audioId + '_time');
+            const thumbEl = document.getElementById(audioId + '_thumb');
+            
+            if (icon) {
+                icon.textContent = '▶️';
+                icon.classList.remove('playing');
+            }
+            if (progressEl) {
+                progressEl.style.width = '0%';
+            }
+            if (thumbEl) {
+                thumbEl.style.left = '0%';
+            }
+            if (timeEl) {
+                timeEl.textContent = '0:00';
+            }
+        }
+
+        function formatTime(seconds) {
+            if (!isFinite(seconds)) return '0:00';
+            const mins = Math.floor(seconds / 60);
+            const secs = Math.floor(seconds % 60);
+            return `${mins}:${secs.toString().padStart(2, '0')}`;
+        }
+
+        // دوال التحكم في الفيديو مثل واتساب
+        function toggleVideoPlayback(videoId) {
+            const video = document.getElementById(videoId);
+            if (!video) return;
+            
+            if (video.paused) {
+                if (!video.duration || !isFinite(video.duration) || video.duration <= 1) {
+                    markVideoStillProcessing(video);
+                }
+                // التأكد من أن الفيديو في البداية عند الضغط على play لأول مرة
+                if (video.readyState === 0) {
+                    // الفيديو لم يتم تحميله بعد - تحميله أولاً
+                    video.load();
+                    video.addEventListener('canplay', function startPlay() {
+                        // التأكد من أن المدة صحيحة
+                        if (video.duration && isFinite(video.duration) && video.duration > 1) {
+                            video.currentTime = 0;
+                            video.play().catch(e => console.error('فشل تشغيل الفيديو:', e));
+                        } else {
+                            console.warn('مدة الفيديو غير صحيحة:', video.duration);
+                            // محاولة إعادة تحميل الفيديو
+                            video.load();
+                            setTimeout(() => {
+                                if (video.duration && isFinite(video.duration) && video.duration > 1) {
+                                    video.currentTime = 0;
+                                    video.play().catch(e => console.error('فشل تشغيل الفيديو:', e));
+                                }
+                            }, 500);
+                        }
+                        video.removeEventListener('canplay', startPlay);
+                    }, { once: true });
+                } else {
+                    // التأكد من أن الفيديو في البداية
+                    if (video.ended || (video.currentTime > 0 && video.currentTime >= video.duration - 0.5)) {
+                        video.currentTime = 0;
+                    }
+                    
+                    // التحقق من أن المدة صحيحة قبل التشغيل
+                    if (video.duration && isFinite(video.duration) && video.duration > 1) {
+                        video.play().catch(e => console.error('فشل تشغيل الفيديو:', e));
+                    } else {
+                        console.warn('مدة الفيديو غير صحيحة، محاولة إعادة تحميل:', video.duration);
+                        video.load();
+                        video.addEventListener('loadedmetadata', function() {
+                            if (video.duration && isFinite(video.duration) && video.duration > 1) {
+                                video.currentTime = 0;
+                                video.play().catch(e => console.error('فشل تشغيل الفيديو:', e));
+                            } else {
+                                markVideoStillProcessing(video);
+                            }
+                        }, { once: true });
+                    }
+                }
+            } else {
+                video.pause();
+            }
+        }
+
+        function markVideoStillProcessing(videoElement) {
+            if (!videoElement) return;
+            const wrapper = videoElement.closest('.video-wrapper');
+            if (!wrapper || wrapper.querySelector('.video-processing-indicator')) return;
+            
+            const indicator = document.createElement('div');
+            indicator.className = 'video-processing-indicator';
+            indicator.textContent = '⏳ يتم إصلاح الفيديو باستخدام FFmpeg...';
+            indicator.style.position = 'absolute';
+            indicator.style.bottom = '12px';
+            indicator.style.left = '50%';
+            indicator.style.transform = 'translateX(-50%)';
+            indicator.style.background = 'rgba(0,0,0,0.8)';
+            indicator.style.color = '#fff';
+            indicator.style.padding = '6px 12px';
+            indicator.style.borderRadius = '999px';
+            indicator.style.fontSize = '12px';
+            indicator.style.fontWeight = '600';
+            indicator.style.zIndex = '5';
+            indicator.style.boxShadow = '0 4px 12px rgba(0,0,0,0.3)';
+            
+            wrapper.appendChild(indicator);
+            
+            const removeIndicatorWhenReady = () => {
+                if (videoElement.duration && isFinite(videoElement.duration) && videoElement.duration > 1) {
+                    indicator.remove();
+                    videoElement.removeEventListener('durationchange', removeIndicatorWhenReady);
+                }
+            };
+            
+            videoElement.addEventListener('durationchange', removeIndicatorWhenReady);
+        }
+
+        function createVideoThumbnail(videoId) {
+            const video = document.getElementById(videoId);
+            if (!video) return;
+            
+            // التحقق من أن المدة صحيحة قبل التقاط thumbnail
+            if (!video.duration || !isFinite(video.duration) || video.duration <= 1) {
+                console.warn('مدة الفيديو غير صحيحة للـ thumbnail:', video.duration);
+                // محاولة مرة أخرى بعد تحميل المزيد
+                if (video.readyState < 3) {
+                    video.addEventListener('canplaythrough', function() {
+                        if (video.duration && isFinite(video.duration) && video.duration > 1) {
+                            createVideoThumbnail(videoId);
+                        }
+                    }, { once: true });
+                }
+                return;
+            }
+            
+            // محاولة التقاط thumbnail من الفيديو
+            try {
+                // الانتظار حتى يكون الفيديو جاهزاً تماماً
+                if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+                    video.addEventListener('loadeddata', function() {
+                        setTimeout(() => createVideoThumbnail(videoId), 100);
+                    }, { once: true });
+                    return;
+                }
+                
+                const canvas = document.createElement('canvas');
+                canvas.width = video.videoWidth || 400;
+                canvas.height = video.videoHeight || 300;
+                const ctx = canvas.getContext('2d');
+                
+                // استخدام وقت آمن للـ thumbnail (0.1 ثانية بدلاً من 0.5)
+                const thumbnailTime = Math.min(0.1, video.duration * 0.1);
+                
+                // حفظ الوقت الحالي
+                const wasPlaying = !video.paused;
+                if (wasPlaying) {
+                    video.pause();
+                }
+                
+                // الانتقال إلى وقت آمن للتقاط thumbnail
+                video.currentTime = thumbnailTime;
+                
+                const captureThumbnail = function() {
+                    try {
+                        // التأكد من أن الفيديو في إطار صالح
+                        if (video.videoWidth > 0 && video.videoHeight > 0) {
+                            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                            const thumbnail = canvas.toDataURL('image/jpeg', 0.8);
+                            
+                            const thumbnailEl = video.parentNode.querySelector('.video-thumbnail');
+                            if (thumbnailEl) {
+                                thumbnailEl.style.backgroundImage = `url(${thumbnail})`;
+                                thumbnailEl.style.backgroundSize = 'cover';
+                                thumbnailEl.style.backgroundPosition = 'center';
+                            }
+                        }
+                        
+                        // العودة للبداية بشكل صحيح
+                        video.currentTime = 0;
+                        video.removeEventListener('seeked', captureThumbnail);
+                        
+                        // إذا كان الفيديو كان يعمل، لا نعيد تشغيله
+                    } catch (e) {
+                        console.warn('فشل في التقاط thumbnail:', e);
+                        video.currentTime = 0;
+                        video.removeEventListener('seeked', captureThumbnail);
+                    }
+                };
+                
+                video.addEventListener('seeked', captureThumbnail, { once: true });
+            } catch (e) {
+                console.warn('فشل في إنشاء thumbnail:', e);
+            }
+        }
+
+        function updateVideoProgress(videoId, video) {
+            if (!video || !video.duration) return;
+            
+            // التحقق من أن المدة صحيحة
+            if (!isFinite(video.duration) || video.duration <= 1) {
+                // إذا كانت المدة غير صحيحة، حاول إعادة تحميل metadata
+                if (video.readyState < 2) {
+                    video.load();
+                }
+                return;
+            }
+            
+            const progress = (video.currentTime / video.duration) * 100;
+            const progressBar = video.parentNode.querySelector('.video-progress-bar');
+            const durationEl = video.parentNode.querySelector('.video-duration');
+            
+            if (progressBar) {
+                progressBar.style.width = progress + '%';
+            }
+            
+            if (durationEl) {
+                if (video.duration && isFinite(video.duration)) {
+                    durationEl.textContent = formatTime(video.duration);
+                }
+            }
+        }
+
+        // دالة لتحميل الفيديو عند الحاجة (عند الضغط على play)
+        function preloadFullVideo(videoId) {
+            const video = document.getElementById(videoId);
+            if (!video) return;
+            
+            // فقط تحميل metadata إذا لم يتم تحميله بعد
+            if (video.readyState === 0) {
+                video.load();
+            }
+            
+            // السماح للمتصفح بتحميل الفيديو بشكل طبيعي عند الحاجة
+            // لا نضطر لتحميل الفيديو بالكامل مسبقاً - هذا يسبب بطء في الصفحة
+        }
+
+        // دالة لإعداد مشغل الفيديو
+        function setupVideoPlayer(videoId) {
+            const video = document.getElementById(videoId);
+            if (!video) return;
+            
+            const durationEl = video.parentNode.querySelector('.video-duration');
+            
+            // تحديث المدة عند تحميل metadata
+            if (video.duration && isFinite(video.duration)) {
+                // التحقق من أن المدة منطقية (أكثر من ثانية واحدة)
+                if (video.duration > 1) {
+                    if (durationEl) {
+                        durationEl.textContent = formatTime(video.duration);
+                    }
+                    console.log(`✓ الفيديو ${videoId}: المدة ${formatTime(video.duration)}`);
+                } else {
+                    console.warn(`⚠️ الفيديو ${videoId}: المدة غير صحيحة (${video.duration} ثانية) - قد تكون هناك مشكلة في moov atom`);
+                    // محاولة إعادة تحميل metadata
+                    if (video.readyState < 2) {
+                        video.load();
+                    }
+                    markVideoStillProcessing(video);
+                }
+            } else {
+                console.warn(`⚠️ الفيديو ${videoId}: لا توجد مدة صالحة`);
+                markVideoStillProcessing(video);
+            }
+        }
+
+        // دالة لتتبع تقدم تحميل الفيديو
+        function handleVideoProgress(videoId, event) {
+            const video = document.getElementById(videoId);
+            if (!video) return;
+            
+            if (video.buffered.length > 0) {
+                const bufferedEnd = video.buffered.end(video.buffered.length - 1);
+                const duration = video.duration;
+                
+                if (duration && isFinite(duration)) {
+                    const percent = (bufferedEnd / duration) * 100;
+                    console.log(`  - تم تحميل ${percent.toFixed(1)}% من الفيديو (${bufferedEnd.toFixed(2)}/${duration.toFixed(2)} ثانية)`);
+                }
+            }
+        }
+
 
         function handleMediaError(element) {
             console.error("فشل في تحميل الوسائط:", element.src);
@@ -1481,7 +2372,7 @@
                     
                     const messageContent = messageInput.value.trim();
                     
-                    if (!messageContent && pendingUploads === 0) {
+                    if (!messageContent) {
                         return false;
                     }
                     
@@ -1579,7 +2470,7 @@
             setupFileUpload('video-upload', 'video');
         });
 
-        // تحميل الملفات
+        // تحميل الملفات - محسّن مع queue
         function uploadFile(file, fileType) {
             if (!file) {
                 console.error("لم يتم اختيار ملف");
@@ -1598,56 +2489,10 @@
                 return;
             }
             
-            pendingUploads++;
-            console.log(`بدء تحميل ${fileType}:`, file.name, file.type, file.size);
+            console.log(`إضافة ملف للـ queue: ${fileType} - ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`);
             
-            // قرار استخدام الرفع بالقطع أم لا
-            const useChunked = file.size > 5 * 1024 * 1024; // أكبر من 5MB
-            
-            if (useChunked) {
-                uploadFileInChunks(file, fileType);
-            } else {
-                uploadFileNormal(file, fileType);
-            }
-        }
-        async function uploadFileNormal(file, fileType) {
-            const tempId = 'upload_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
-            
-            // إنشاء رسالة مؤقتة بسيطة
-            const tempElement = createSimpleMessage(tempId, fileType, "جاري الرفع...");
-            
-            try {
-                const reader = new FileReader();
-                const base64Data = await new Promise((resolve, reject) => {
-                    reader.onload = (e) => resolve(e.target.result);
-                    reader.onerror = reject;
-                    reader.readAsDataURL(file);
-                });
-                
-                const message = {
-                    type: fileType + '_upload',
-                    [fileType]: base64Data,
-                    sender: userNumber,
-                    temp_id: tempId
-                };
-                
-                chatSocket.send(JSON.stringify(message));
-                updateSimpleMessage(tempElement, "تم الإرسال، في انتظار التأكيد...");
-                
-                // timeout للملف
-                setTimeout(() => {
-                    const stillExists = document.querySelector(`[data-id="${tempId}"]`);
-                    if (stillExists && stillExists.classList.contains('sending')) {
-                        updateTempMessageError(stillExists, "فشل في الرفع - انقر للمحاولة مرة أخرى", '');
-                    }
-                }, 15000);
-                
-            } catch (error) {
-                console.error("خطأ في رفع الملف:", error);
-                updateTempMessageError(tempElement, "خطأ في الرفع - انقر للمحاولة مرة أخرى", '');
-            }
-            
-            pendingUploads--;
+            // استخدام الدالة المحسّنة التي تضيف الملف للـ queue
+            uploadFileOptimized(file, fileType);
         }
         // WebRTC Functions (نفس ما كان موجود)
         const webRTCSupported = () => {

@@ -24,7 +24,7 @@ if os.environ.get("RAILWAY_STATIC_URL"):
 
 # Application definition
 INSTALLED_APPS = [
-    "ch",
+    "ch.apps.ChConfig",  # استخدام AppConfig لتحميل signals
     "channels",
     "daphne",
     "corsheaders",

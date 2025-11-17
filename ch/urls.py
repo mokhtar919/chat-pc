@@ -1,5 +1,5 @@
-from django.urls import path
-from .views import register_view, login_view, chat_list, chat_detail, home, search_user, send_message
+from django.urls import path, re_path
+from .views import register_view, login_view, chat_list, chat_detail, home, search_user, send_message, serve_media_file
 from django.conf import settings
 from django.conf.urls.static import static
 from . import views
@@ -12,7 +12,7 @@ urlpatterns = [
     path('chat/<str:chat_id>/', chat_detail, name='chat_detail'),
     path('search/', search_user, name='search_user'),
     path('chat/<int:chat_id>/send/', send_message, name='send_message'),
-    
+    re_path(r'^media/(?P<path>.*)$', serve_media_file, name='serve_media'),
 ]
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
