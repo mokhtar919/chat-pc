@@ -14,6 +14,31 @@ from django.contrib import messages
 from django.contrib.auth.hashers import make_password, check_password
 
 
+def get_api_user(request):
+    """
+    مساعد بسيط لجلب المستخدم في مكالمات الـ API (لـ Flutter وغيره)
+    - يحاول قراءة التوكن من:
+      * Authorization: Token <token>
+      * أو من الحقول token / auth_token في GET/POST
+    """
+    auth_header = request.headers.get("Authorization", "") or request.META.get("HTTP_AUTHORIZATION", "")
+    token = None
+
+    if auth_header.lower().startswith("token "):
+        token = auth_header.split(" ", 1)[1].strip()
+    else:
+        token = request.GET.get("token") or request.GET.get("auth_token") \
+            or request.POST.get("token") or request.POST.get("auth_token")
+
+    if not token:
+        return None
+
+    try:
+        return User.objects.get(token=token)
+    except User.DoesNotExist:
+        return None
+
+
 @csrf_exempt
 def send_message(request, chat_id):
     if request.method == 'POST':
@@ -327,6 +352,217 @@ def search_user(request):
         return redirect('chat_detail', chat_id=chat.id)  # ✅ الذهاب للمحادثة دون تغيير المستخدم
 
     return render(request, 'pages/search_and_chat.html', {'user': user})
+
+
+# =========================
+# API endpoints لـ Flutter
+# =========================
+
+
+@csrf_exempt
+def api_register(request):
+    """تسجيل مستخدم جديد - API فقط (لـ Flutter)."""
+    if request.method != "POST":
+        return JsonResponse({"detail": "Method not allowed"}, status=405)
+
+    try:
+        if request.content_type == "application/json":
+            data = json.loads(request.body.decode("utf-8") or "{}")
+            name = (data.get("name") or "").strip()
+            password = (data.get("password") or "").strip()
+        else:
+            name = (request.POST.get("name") or "").strip()
+            password = (request.POST.get("password") or "").strip()
+
+        if not name or not password:
+            return JsonResponse({"error": "الاسم وكلمة المرور مطلوبان"}, status=400)
+
+        number = generate_random_number()
+        user = User.objects.create(
+            number=number,
+            name=name,
+            password=password,
+            token=str(uuid.uuid4()),
+        )
+
+        return JsonResponse(
+            {
+                "id": user.id,
+                "number": user.number,
+                "name": user.name,
+                "token": user.token,
+            },
+            status=201,
+        )
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+
+@csrf_exempt
+def api_login(request):
+    """تسجيل الدخول - API (بنفس منطق الويب: بالرقم فقط)."""
+    if request.method != "POST":
+        return JsonResponse({"detail": "Method not allowed"}, status=405)
+
+    try:
+        if request.content_type == "application/json":
+            data = json.loads(request.body.decode("utf-8") or "{}")
+            number = (data.get("number") or "").strip()
+        else:
+            number = (request.POST.get("number") or "").strip()
+
+        if not number:
+            return JsonResponse({"error": "الرقم مطلوب"}, status=400)
+
+        user = User.objects.get(number=number)
+        if not user.token:
+            user.token = str(uuid.uuid4())
+            user.save()
+
+        return JsonResponse(
+            {
+                "id": user.id,
+                "number": user.number,
+                "name": user.name,
+                "token": user.token,
+            }
+        )
+    except User.DoesNotExist:
+        return JsonResponse({"error": "المستخدم غير موجود"}, status=404)
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+
+@csrf_exempt
+def api_chat_list(request):
+    """قائمة المحادثات للمستخدم الحالي (API)."""
+    user = get_api_user(request)
+    if not user:
+        return JsonResponse({"error": "مصادقة مطلوبة"}, status=401)
+
+    chats = Chat.objects.filter(users=user).distinct()
+    chat_data = []
+    for chat in chats:
+        other_user = chat.users.exclude(id=user.id).first()
+        if other_user:
+            chat_data.append(
+                {
+                    "chat_id": chat.id,
+                    "other_user_number": other_user.number,
+                    "other_user_name": other_user.name,
+                }
+            )
+
+    return JsonResponse({"chats": chat_data})
+
+
+@csrf_exempt
+def api_chat_history(request, chat_id):
+    """
+    جلب رسائل محادثة معينة (API).
+    - chat_id هنا رقم المستخدم الآخر (نفس منطق chat_detail).
+    """
+    user = get_api_user(request)
+    if not user:
+        return JsonResponse({"error": "مصادقة مطلوبة"}, status=401)
+
+    try:
+        other_user = User.objects.get(number=chat_id)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "المستخدم غير موجود"}, status=404)
+
+    chat = Chat.objects.filter(users=user).filter(users=other_user).first()
+    if not chat:
+        return JsonResponse({"messages": []})
+
+    messages_qs = chat.message_set.all().order_by("timestamp")
+    messages_data = []
+    for msg in messages_qs:
+        messages_data.append(
+            {
+                "id": str(msg.id),
+                "sender": msg.sender.number,
+                "content": msg.content or "",
+                "image": msg.image.url if msg.image else None,
+                "audio": msg.audio.url if msg.audio else None,
+                "video": msg.video.url if msg.video else None,
+                "timestamp": msg.timestamp.isoformat(),
+            }
+        )
+
+    return JsonResponse({"chat_id": chat.id, "messages": messages_data})
+
+
+@csrf_exempt
+def api_send_message(request, chat_id):
+    """
+    إرسال رسالة نص / صورة / صوت / فيديو عبر API.
+    - يعتمد على التوكن بدلاً من الجلسة.
+    - chat_id = رقم المستخدم الآخر (مثل chat_detail).
+    - يدعم:
+        * JSON body (للنص فقط)
+        * أو multipart/form-data للميديا (مثل الويب).
+    """
+    if request.method != "POST":
+        return JsonResponse({"detail": "Method not allowed"}, status=405)
+
+    user = get_api_user(request)
+    if not user:
+        return JsonResponse({"error": "مصادقة مطلوبة"}, status=401)
+
+    try:
+        other_user = User.objects.get(number=chat_id)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "المستخدم غير موجود"}, status=404)
+
+    chat = Chat.objects.filter(users=user).filter(users=other_user).first()
+    if not chat:
+        chat = Chat.objects.create()
+        chat.users.add(user, other_user)
+
+    # قراءة المحتوى بناءً على نوع الطلب
+    message_text = ""
+    image = None
+    audio = None
+    video = None
+
+    if request.content_type and "application/json" in request.content_type:
+        data = json.loads(request.body.decode("utf-8") or "{}")
+        message_text = (data.get("message") or data.get("content") or "").strip()
+        # للميديا في Flutter، استخدم endpoint الرفع الحالي عبر multipart
+    else:
+        message_text = (request.POST.get("message") or "").strip()
+        image = request.FILES.get("image")
+        audio = request.FILES.get("audio")
+        video = request.FILES.get("video")
+
+    if not message_text and not image and not audio and not video:
+        return JsonResponse({"error": "لا يمكن إرسال رسالة فارغة"}, status=400)
+
+    new_message = Message.objects.create(
+        chat=chat,
+        sender=user,
+        content=message_text,
+        image=image,
+        audio=audio,
+        video=video,
+    )
+
+    if new_message.video:
+        new_message.refresh_from_db()
+
+    return JsonResponse(
+        {
+            "id": str(new_message.id),
+            "sender": user.number,
+            "content": new_message.content or "",
+            "image": new_message.image.url if new_message.image else None,
+            "audio": new_message.audio.url if new_message.audio else None,
+            "video": new_message.video.url if new_message.video else None,
+            "timestamp": new_message.timestamp.isoformat(),
+        },
+        status=201,
+    )
 
 
 def serve_media_file(request, path):
