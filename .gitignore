@@ -1,0 +1,47 @@
+# Django
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.sqlite3
+db.sqlite3
+
+# Environment
+.env
+venv/
+env/
+
+# Media uploaded by users
+media/
+
+# Static files collected
+staticfiles/
+
+# Logs
+*.log
+debug
+
+# System files
+Thumbs.db
+desktop.ini
+
+# VSCode
+.vscode/
+
+# Python build
+build/
+dist/
+*.egg-info/
+
+# OS
+.DS_Store
+
+# Wasmer build files
+.wapm/
+
+media/
+ffmpeg/
+db.sqlite3
+debug.log
+media/
+

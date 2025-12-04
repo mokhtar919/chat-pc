@@ -1,0 +1,12 @@
+[package]
+name = "django-chat"
+version = "1.0.0"
+
+[[command]]
+name = "server"
+cmd = "python"
+args = ["asgi_server.py"]
+
+[env]
+DJANGO_SETTINGS_MODULE = "chat.settings"
+PORT = "$PORT"
