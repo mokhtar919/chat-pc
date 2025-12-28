@@ -31,12 +31,7 @@ urlpatterns = [
     # Media (Range-enabled)
     re_path(r'^media/(?P<path>.*)$', serve_media_file, name='serve_media'),
 
-    # API routes for Flutter
-    path('api/register/', api_register, name='api_register'),
-    path('api/login/', api_login, name='api_login'),
-    path('api/chats/', api_chat_list, name='api_chat_list'),
-    path('api/chats/<str:chat_id>/history/', api_chat_history, name='api_chat_history'),
-    path('api/chats/<str:chat_id>/send/', api_send_message, name='api_send_message'),
+    path('chat/<int:chat_id>/send/', send_message, name='send_message'),
 ]
 
 if settings.DEBUG:

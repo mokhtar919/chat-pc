@@ -420,7 +420,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
     @database_sync_to_async
     def save_message(self, content):
         chat = Chat.objects.get(id=self.chat_id)
-        return Message.objects.create(chat=chat, sender=self.user, content=content)
+        message = Message.objects.create(chat=chat, sender=self.user, content=content)
+        message.save()  # التأكد من الحفظ
+        print(f"✓ WebSocket: تم حفظ الرسالة في قاعدة البيانات: ID={message.id}, Chat={chat.id}, من {self.user.number}")
+        return message
         
     @database_sync_to_async
     def save_image_message(self, image_data):

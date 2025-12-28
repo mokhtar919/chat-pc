@@ -26,6 +26,7 @@ if os.environ.get("RAILWAY_STATIC_URL"):
 # Application definition
 INSTALLED_APPS = [
     "ch.apps.ChConfig",  # استخدام AppConfig لتحميل signals
+    "chat_api.apps.ChatApiConfig",  # التطبيق الجديد للـ API
     "channels",
     "daphne",
     "corsheaders",
@@ -37,13 +38,22 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
 ]
-
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.TokenAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+    ],
+}
 MIDDLEWARE = [
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "ch.middleware.DisableCSRFForAPI",  # إعفاء API من CSRF (قبل CsrfViewMiddleware)
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
@@ -101,6 +111,14 @@ CORS_ALLOWED_ORIGINS = [
     "http://127.0.0.1:8000",
     "http://localhost:8000", 
 ]
+
+# إعدادات CSRF للـ API - السماح للـ API endpoints بدون CSRF token
+CSRF_COOKIE_SECURE = False  # في production استخدم True مع HTTPS
+CSRF_COOKIE_HTTPONLY = False
+CSRF_USE_SESSIONS = False
+
+# إعفاء الـ API endpoints من CSRF (يتم التعامل معها في الـ views بـ @csrf_exempt)
+CSRF_FAILURE_VIEW = 'django.views.csrf.csrf_failure'
 
 # Templates
 TEMPLATES = [

@@ -21,7 +21,8 @@ from django.conf import settings
 
 urlpatterns = [
     path('admin/', admin.site.urls),
-    path('',include('ch.urls')),
+    path('', include('ch.urls')),
+    path('api/', include('chat_api.urls')),  # API endpoints
 ]
 
 if settings.DEBUG:

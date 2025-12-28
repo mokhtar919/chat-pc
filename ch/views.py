@@ -362,21 +362,45 @@ def search_user(request):
 @csrf_exempt
 def api_register(request):
     """تسجيل مستخدم جديد - API فقط (لـ Flutter)."""
+    
+    # 🔍 Debugging
+    print("="*50)
+    print("Method:", request.method)
+    print("Content-Type:", request.content_type)
+    print("Headers:", dict(request.headers))
+    print("Body (raw):", request.body)
+    print("POST data:", request.POST)
+    print("="*50)
+    
     if request.method != "POST":
         return JsonResponse({"detail": "Method not allowed"}, status=405)
-
+    
     try:
+        # محاولة قراءة JSON
         if request.content_type == "application/json":
-            data = json.loads(request.body.decode("utf-8") or "{}")
-            name = (data.get("name") or "").strip()
-            password = (data.get("password") or "").strip()
+            body_unicode = request.body.decode('utf-8')
+            print("Body decoded:", body_unicode)
+            data = json.loads(body_unicode)
+            print("Data parsed:", data)
         else:
-            name = (request.POST.get("name") or "").strip()
-            password = (request.POST.get("password") or "").strip()
-
+            data = request.POST.dict()
+            print("POST dict:", data)
+        
+        name = data.get("name", "").strip()
+        password = data.get("password", "").strip()
+        
+        print(f"Final - Name: '{name}', Password: '{password}'")
+        
         if not name or not password:
-            return JsonResponse({"error": "الاسم وكلمة المرور مطلوبان"}, status=400)
-
+            return JsonResponse({
+                "error": "الاسم وكلمة المرور مطلوبان",
+                "debug": {
+                    "received_data": data,
+                    "name": name,
+                    "password": password
+                }
+            }, status=400)
+        
         number = generate_random_number()
         user = User.objects.create(
             number=number,
@@ -384,19 +408,21 @@ def api_register(request):
             password=password,
             token=str(uuid.uuid4()),
         )
-
-        return JsonResponse(
-            {
-                "id": user.id,
-                "number": user.number,
-                "name": user.name,
-                "token": user.token,
-            },
-            status=201,
-        )
+        
+        return JsonResponse({
+            "id": user.id,
+            "number": user.number,
+            "name": user.name,
+            "token": user.token,
+        }, status=201)
+        
+    except json.JSONDecodeError as e:
+        print("JSON Decode Error:", str(e))
+        return JsonResponse({"error": f"Invalid JSON: {str(e)}"}, status=400)
     except Exception as e:
+        import traceback
+        print("Exception:", traceback.format_exc())
         return JsonResponse({"error": str(e)}, status=500)
-
 
 @csrf_exempt
 def api_login(request):
@@ -539,30 +565,46 @@ def api_send_message(request, chat_id):
     if not message_text and not image and not audio and not video:
         return JsonResponse({"error": "لا يمكن إرسال رسالة فارغة"}, status=400)
 
-    new_message = Message.objects.create(
-        chat=chat,
-        sender=user,
-        content=message_text,
-        image=image,
-        audio=audio,
-        video=video,
-    )
-
-    if new_message.video:
-        new_message.refresh_from_db()
-
-    return JsonResponse(
-        {
-            "id": str(new_message.id),
-            "sender": user.number,
-            "content": new_message.content or "",
-            "image": new_message.image.url if new_message.image else None,
-            "audio": new_message.audio.url if new_message.audio else None,
-            "video": new_message.video.url if new_message.video else None,
-            "timestamp": new_message.timestamp.isoformat(),
-        },
-        status=201,
-    )
+    try:
+        # إنشاء الرسالة وحفظها في قاعدة البيانات
+        new_message = Message.objects.create(
+            chat=chat,
+            sender=user,
+            content=message_text,
+            image=image,
+            audio=audio,
+            video=video,
+        )
+        
+        # التأكد من حفظ الرسالة (save() يتم تلقائياً في create() لكن نضيفه للتأكيد)
+        new_message.save()
+        print(f"✓ تم حفظ الرسالة في قاعدة البيانات: ID={new_message.id}, من {user.number} إلى {other_user.number}, المحتوى: {message_text[:50] if message_text else 'ميديا'}")
+        
+        # إذا كان فيديو، ننتظر معالجته
+        if new_message.video:
+            new_message.refresh_from_db()
+        
+        # التحقق من أن الرسالة موجودة فعلاً في قاعدة البيانات
+        saved_message = Message.objects.get(id=new_message.id)
+        print(f"✓ تم التحقق من الرسالة المحفوظة: ID={saved_message.id}, Chat={saved_message.chat.id}")
+        
+        return JsonResponse(
+            {
+                "id": str(saved_message.id),
+                "sender": saved_message.sender.number,
+                "content": saved_message.content or "",
+                "image": saved_message.image.url if saved_message.image else None,
+                "audio": saved_message.audio.url if saved_message.audio else None,
+                "video": saved_message.video.url if saved_message.video else None,
+                "timestamp": saved_message.timestamp.isoformat(),
+            },
+            status=201,
+        )
+    except Exception as e:
+        print(f"❌ خطأ في حفظ الرسالة: {e}")
+        import traceback
+        traceback.print_exc()
+        return JsonResponse({"error": f"فشل في حفظ الرسالة: {str(e)}"}, status=500)
 
 
 def serve_media_file(request, path):
