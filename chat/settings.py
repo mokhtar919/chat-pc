@@ -19,6 +19,10 @@ ALLOWED_HOSTS = [
     "localhost",
     "127.0.0.1",
     "[::1]",
+    "qv50gn0h-5173.uks1.devtunnels.ms",
+    "qv50gn0h-8000.uks1.devtunnels.ms",
+    "*.devtunnels.ms",
+    "http://192.168.1.108:5173",
 ]
 if os.environ.get("RAILWAY_STATIC_URL"):
     ALLOWED_HOSTS.append(os.environ["RAILWAY_STATIC_URL"])
@@ -26,7 +30,6 @@ if os.environ.get("RAILWAY_STATIC_URL"):
 # Application definition
 INSTALLED_APPS = [
     "ch.apps.ChConfig",  # استخدام AppConfig لتحميل signals
-    "chat_api.apps.ChatApiConfig",  # التطبيق الجديد للـ API
     "channels",
     "daphne",
     "corsheaders",
@@ -39,26 +42,20 @@ INSTALLED_APPS = [
     "rest_framework",
 ]
 REST_FRAMEWORK = {
-    'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.TokenAuthentication',
-        'rest_framework.authentication.SessionAuthentication',
-    ],
-    'DEFAULT_PERMISSION_CLASSES': [
-        'rest_framework.permissions.IsAuthenticated',
-    ],
+    'DEFAULT_AUTHENTICATION_CLASSES': [],
+    'DEFAULT_PERMISSION_CLASSES': [],
 }
 MIDDLEWARE = [
+    "ch.middleware.CorsMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.security.SecurityMiddleware",
-    "ch.middleware.DisableCSRFForAPI",  # إعفاء API من CSRF (قبل CsrfViewMiddleware)
-    "django.middleware.csrf.CsrfViewMiddleware",
+    "ch.middleware.DisableCSRFForAPI",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "ch.middleware.AuthMiddleware",
 ]
 
 STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
@@ -96,20 +93,38 @@ else:
     }
 
 # Security / CORS / CSRF
-CORS_ALLOW_ALL_ORIGINS = True
-
 ROOT_URLCONF = 'chat.urls'
 
 CSRF_TRUSTED_ORIGINS = [
     'https://web-production-f9d4.up.railway.app',
-    "http://127.0.0.1:8000",
-    "http://localhost:8000",
+    "http://127.0.0.1",
+    "http://localhost",
+    "http://localhost:5173",
+    "http://localhost:5174",
+    "https://qv50gn0h-5173.uks1.devtunnels.ms",
+    "https://qv50gn0h-8000.uks1.devtunnels.ms",
 ]
 
-CORS_ALLOWED_ORIGINS = [
-    'https://web-production-f9d4.up.railway.app',
-    "http://127.0.0.1:8000",
-    "http://localhost:8000", 
+CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = [
+    'accept',
+    'accept-encoding',
+    'authorization',
+    'content-type',
+    'dnt',
+    'origin',
+    'user-agent',
+    'x-csrftoken',
+    'x-requested-with',
+]
+CORS_ALLOW_METHODS = [
+    'DELETE',
+    'GET',
+    'OPTIONS',
+    'PATCH',
+    'POST',
+    'PUT',
 ]
 
 # إعدادات CSRF للـ API - السماح للـ API endpoints بدون CSRF token
@@ -124,7 +139,7 @@ CSRF_FAILURE_VIEW = 'django.views.csrf.csrf_failure'
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [os.path.join(BASE_DIR, "templates")],
+        "DIRS": [],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -153,11 +168,13 @@ USE_TZ = True
 
 # Static / Media
 STATIC_URL = "/static/"
-STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
+STATIC_ROOT = os.path.join(BASE_DIR, "staticfiles")
 STATICFILES_DIRS = [os.path.join(BASE_DIR, "static")]
 MEDIA_URL = "/media/"
 MEDIA_ROOT = os.path.join(BASE_DIR, "media")
-STATIC_ROOT = os.path.join(BASE_DIR, "staticfiles")
+
+# API Base URL for media files
+API_BASE_URL = os.environ.get("API_BASE_URL", "http://localhost:8000")
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

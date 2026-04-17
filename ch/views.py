@@ -1,641 +1,43 @@
-import json
 import mimetypes
 import os
 import re
-import time
-import uuid
-import random
 from django.conf import settings
-from django.http import JsonResponse, FileResponse, StreamingHttpResponse, Http404, HttpResponse
-from django.views.decorators.csrf import csrf_exempt
-from .models import Message, Chat, User
-from django.shortcuts import render, redirect, get_object_or_404
-from django.contrib import messages
-from django.contrib.auth.hashers import make_password, check_password
+from django.http import FileResponse, StreamingHttpResponse, Http404, HttpResponse
+from django.shortcuts import get_object_or_404
 
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes, authentication_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from django.utils import timezone
+import logging
 
-def get_api_user(request):
-    """
-    مساعد بسيط لجلب المستخدم في مكالمات الـ API (لـ Flutter وغيره)
-    - يحاول قراءة التوكن من:
-      * Authorization: Token <token>
-      * أو من الحقول token / auth_token في GET/POST
-    """
-    auth_header = request.headers.get("Authorization", "") or request.META.get("HTTP_AUTHORIZATION", "")
-    token = None
+from .models import User, Chat, Message, MediaStorage
+from .authentication import TokenAuthentication
+from .serializers import UserSerializer, ChatSerializer, MessageSerializer
 
-    if auth_header.lower().startswith("token "):
-        token = auth_header.split(" ", 1)[1].strip()
-    else:
-        token = request.GET.get("token") or request.GET.get("auth_token") \
-            or request.POST.get("token") or request.POST.get("auth_token")
+logger = logging.getLogger(__name__)
 
-    if not token:
-        return None
-
-    try:
-        return User.objects.get(token=token)
-    except User.DoesNotExist:
-        return None
-
-
-@csrf_exempt
-def send_message(request, chat_id):
-    if request.method == 'POST':
-        print("Request received")  # تأكيد استقبال الطلب
-        
-        user_number = request.session.get('user_number')
-        if not user_number:
-            print("User not authenticated")
-            return JsonResponse({'status': 'error', 'message': 'User not authenticated'}, status=401)
-
-        try:
-            user = User.objects.get(number=user_number)
-            chat = Chat.objects.get(id=chat_id)
-
-            message_text = request.POST.get('message', '')
-            image = request.FILES.get('image')
-            audio = request.FILES.get('audio')
-            video = request.FILES.get('video')
-
-            message = Message.objects.create(
-                chat=chat,
-                sender=user,
-                content=message_text,
-                image=image,
-                audio=audio,
-                video=video
-            )
-
-            if message.video:
-                # التحقق من أن الفيديو تمت معالجته (ffmpeg signal) قبل إعادة الرابط
-                message.refresh_from_db()
-
-            print("Message saved:", message.content)  # تأكيد حفظ الرسالة
-            
-            return JsonResponse({'status': 'success', 'message': message.content})
-
-        except Exception as e:
-            print("Error:", str(e))  # طباعة الخطأ في التيرمنال
-            return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
-
-    return JsonResponse({'status': 'error', 'message': 'Invalid request'}, status=400)
-
+def serve_media_file(request, media_id):
+    """خادم ملفات يقرأ من جدول قاعدة البيانات ويدعم الـ Range لتسريع الفيديوهات والصوتيات."""
+    media = get_object_or_404(MediaStorage, id=media_id)
     
-
-def chat_list(request):
-    user_number = request.session.get('user_number')
-    if not user_number:
-        return redirect('login')
-
-    user = get_object_or_404(User, number=user_number)
-    chats = Chat.objects.filter(users=user).distinct()
-
-    # البحث عن المستخدمين عبر الرقم العشوائي
-    if request.method == 'POST':
-        search_number = request.POST.get('search_number')
-        try:
-            found_user = User.objects.get(number=search_number)
-
-            if found_user == user:
-                messages.error(request, "You cannot chat with yourself!")
-            else:
-                # التحقق مما إذا كان هناك محادثة سابقة بين المستخدمين
-                chat = Chat.objects.filter(users=user).filter(users=found_user).first()
-                if not chat:
-                    chat = Chat.objects.create()
-                    chat.users.add(user, found_user)
-
-                # استخدام رقم المستخدم الآخر بدلاً من chat.id
-                return redirect('chat_detail', chat_id=found_user.number)
-
-        except User.DoesNotExist:
-            messages.error(request, "User not found!")
-
-    # تجهيز بيانات المحادثات - استخدام رقم المستخدم الآخر
-    chat_data = []
-    for chat in chats:
-        other_user = chat.users.exclude(id=user.id).first()
-        if other_user:  # التأكد من وجود مستخدم آخر
-            chat_data.append({
-                'id': other_user.number,  # استخدام رقم المستخدم الآخر
-                'other_user_number': other_user.number
-            })
-
-    # إذا كان الطلب AJAX، نرجع JSON فقط لتحديث المحادثات
-    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-        return JsonResponse({'chats': chat_data})
-
-    return render(request, 'pages/chat_list.html', {'chats': chat_data, 'user': user})
-
-
-
-
-@csrf_exempt
-def chat_detail(request, chat_id):  # chat_id هنا سيكون رقم المستخدم الآخر
-    # التحقق من تسجيل الدخول
-    user_number = request.session.get('user_number')
-    if not user_number:
-        if request.headers.get('x-requested-with') == 'XMLHttpRequest':
-            return JsonResponse({'error': 'Unauthorized'}, status=401)
-        return redirect('login')
-
-    user = get_object_or_404(User, number=user_number)
+    file_size = len(media.data)
+    content_type = media.content_type
     
-    # البحث عن المستخدم الآخر باستخدام الرقم المرسل
-    try:
-        other_user = User.objects.get(number=chat_id)
-    except User.DoesNotExist:
-        messages.error(request, "المستخدم غير موجود!")
-        return redirect('chat_list')
-    
-    # البحث عن المحادثة بين المستخدمين
-    chat = Chat.objects.filter(users=user).filter(users=other_user).first()
-    if not chat:
-        # إنشاء محادثة جديدة إذا لم تكن موجودة
-        chat = Chat.objects.create()
-        chat.users.add(user, other_user)
-
-    # معالجة إرسال رسالة جديدة (POST request)
-    if request.method == 'POST':
-        # التحقق من نوع الطلب
-        is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest'
-        
-        # الحصول على محتوى الرسالة والملفات المرفقة
-        message_text = request.POST.get('message', '').strip()
-        image = request.FILES.get('image')
-        audio = request.FILES.get('audio')
-        video = request.FILES.get('video')
-
-        # التحقق من أن الرسالة ليست فارغة
-        if not message_text and not image and not audio and not video:
-            if is_ajax:
-                return JsonResponse({'error': 'Empty message'}, status=400)
-            messages.error(request, "لا يمكن إرسال رسالة فارغة")
-            return redirect('chat_detail', chat_id=other_user.number)
-
-        # إنشاء الرسالة الجديدة
-        new_message = Message.objects.create(
-            chat=chat,
-            sender=user,
-            content=message_text,
-            image=image,
-            audio=audio,
-            video=video
-        )
-
-        if new_message.video:
-            # ضمان الحصول على رابط الفيديو بعد المعالجة بـ ffmpeg
-            new_message.refresh_from_db()
-
-        # إذا كان طلب AJAX، أرجع JSON
-        if is_ajax:
-            response_data = {
-                'id': str(new_message.id),
-                'sender': user.number,
-                'content': new_message.content,
-                'image': new_message.image.url if new_message.image else None,
-                'audio': new_message.audio.url if new_message.audio else None,
-                'video': new_message.video.url if new_message.video else None,
-                'timestamp': new_message.timestamp.isoformat()
-            }
-            return JsonResponse(response_data)
-        
-        # إذا كان طلب عادي، أعد التوجيه
-        messages.success(request, "تم إرسال الرسالة بنجاح")
-        return redirect('chat_detail', chat_id=other_user.number)
-
-    # معالجة طلبات AJAX لجلب الرسائل الجديدة
-    if request.headers.get('x-requested-with') == 'XMLHttpRequest' and request.method == 'GET':
-        last_id = request.GET.get('last_id', 0)
-        
-        # تطبيق Long Polling (انتظار حتى توجد رسائل جديدة)
-        attempts = 0
-        while attempts < 30:  # 30 محاولة كحد أقصى (30 ثانية)
-            new_messages = chat.message_set.filter(id__gt=last_id).order_by('timestamp')
-            if new_messages.exists():
-                break
-            time.sleep(1)  # انتظر ثانية قبل إعادة المحاولة
-            attempts += 1
-
-        # تحضير بيانات الرسائل للرد
-        messages_data = []
-        for msg in new_messages:
-            messages_data.append({
-                'id': str(msg.id),
-                'sender': msg.sender.number,
-                'content': msg.content,
-                'image': msg.image.url if msg.image else None,
-                'audio': msg.audio.url if msg.audio else None,
-                'video': msg.video.url if msg.video else None,
-                'timestamp': msg.timestamp.isoformat()
-            })
-
-        return JsonResponse({'new_messages': messages_data})
-
-    # عرض صفحة المحادثة العادية (GET request)
-    messages_qs = chat.message_set.all().order_by('-timestamp')[:200]
-    messages_list = list(messages_qs)[::-1]
-
-    return render(request, 'pages/chat_detail.html', {
-        'chat': chat,
-        'messages': messages_list,
-        'user': user,
-        'other_user': other_user
-    })
-
-
-def home(request):
-    return render(request, 'pages/home.html')
-
-
-def generate_random_number():
-    """توليد رقم عشوائي مكون من 6 أرقام غير مكرر"""
-    while True:
-        number = str(random.randint(100000, 999999))
-        if not User.objects.filter(number=number).exists():
-            return number
-
-
-
-
-def register_view(request):
-    if request.method == 'POST':
-        name = request.POST.get('name')
-        password = request.POST.get('password')
-
-        if not name or not password:
-            messages.error(request, "الرجاء إدخال الاسم وكلمة المرور")
-            return redirect('register')
-
-        # إنشاء رقم عشوائي
-        number = generate_random_number()
-
-        # إنشاء المستخدم الجديد
-        user = User.objects.create(
-            number=number,
-            name=name,
-            password=password,  # الأفضل تشفيرها (شوف ملاحظة تحت)
-            token=str(uuid.uuid4())
-        )
-
-        # حفظ بيانات المستخدم في الجلسة
-        request.session['user_number'] = user.number
-        request.session['user_token'] = user.token  
-
-        messages.success(request, f"تم إنشاء الحساب بنجاح! رقمك: {user.number}")
-        return redirect('register')
-    
-    return render(request, 'pages/register.html')
-
-
-
-
-def login_view(request):
-    if request.method == 'POST':
-        number = request.POST.get('number')
-        
-        try:
-            user = User.objects.get(number=number)
-            
-            # إنشاء token إذا لم يكن موجوداً
-            if not user.token:
-                user.token = str(uuid.uuid4())
-                user.save()
-            
-            # حفظ في الجلسة - تأكد من حفظ الـ token!
-            request.session['user_number'] = user.number
-            request.session['user_token'] = user.token  # هذا السطر مهم!
-            
-            messages.success(request, f"مرحباً بعودتك! {user.number}")
-            return redirect('chat_list')
-            
-        except User.DoesNotExist:
-            messages.error(request, "المستخدم غير موجود!")
-            return redirect('login')
-    
-    return render(request, 'pages/login.html')
-
-
-
-def search_user(request):
-    # ✅ تأكد أن المستخدم مسجل دخول ولن يتم تغييره
-    if 'user_number' not in request.session:
-        return redirect('login')  # لا يمكن الخروج من الجلسة
-
-    user_number = request.session['user_number']
-    user = get_object_or_404(User, number=user_number)  # ✅ تعريف المستخدم الحالي بشكل دقيق
-
-    if request.method == 'POST':
-        search_number = request.POST.get('search_number')
-
-        # ✅ التحقق من أن المستخدم لا يبحث عن نفسه
-        if search_number == str(user.number):  
-            messages.error(request, "You cannot chat with yourself!")
-            return redirect('search_and_chat')
-
-        # ✅ البحث عن المستخدم الآخر مع ضمان عدم تعديل الجلسة
-        other_user = User.objects.filter(number=search_number).first()
-        if not other_user:
-            messages.error(request, "User not found!")
-            return redirect('search_and_chat')
-
-        # ✅ البحث عن محادثة سابقة بين المستخدمين
-        chat = Chat.objects.filter(users=user).filter(users=other_user).first()
-
-        # ✅ إذا لم تكن هناك محادثة، يتم إنشاؤها دون تغيير الجلسة
-        if not chat:
-            chat = Chat.objects.create()
-            chat.users.add(user, other_user)
-
-        # ✅ الجلسة لا تتغير إطلاقًا، المستخدم الحالي ثابت
-        return redirect('chat_detail', chat_id=chat.id)  # ✅ الذهاب للمحادثة دون تغيير المستخدم
-
-    return render(request, 'pages/search_and_chat.html', {'user': user})
-
-
-# =========================
-# API endpoints لـ Flutter
-# =========================
-
-
-@csrf_exempt
-def api_register(request):
-    """تسجيل مستخدم جديد - API فقط (لـ Flutter)."""
-    
-    # 🔍 Debugging
-    print("="*50)
-    print("Method:", request.method)
-    print("Content-Type:", request.content_type)
-    print("Headers:", dict(request.headers))
-    print("Body (raw):", request.body)
-    print("POST data:", request.POST)
-    print("="*50)
-    
-    if request.method != "POST":
-        return JsonResponse({"detail": "Method not allowed"}, status=405)
-    
-    try:
-        # محاولة قراءة JSON
-        if request.content_type == "application/json":
-            body_unicode = request.body.decode('utf-8')
-            print("Body decoded:", body_unicode)
-            data = json.loads(body_unicode)
-            print("Data parsed:", data)
-        else:
-            data = request.POST.dict()
-            print("POST dict:", data)
-        
-        name = data.get("name", "").strip()
-        password = data.get("password", "").strip()
-        
-        print(f"Final - Name: '{name}', Password: '{password}'")
-        
-        if not name or not password:
-            return JsonResponse({
-                "error": "الاسم وكلمة المرور مطلوبان",
-                "debug": {
-                    "received_data": data,
-                    "name": name,
-                    "password": password
-                }
-            }, status=400)
-        
-        number = generate_random_number()
-        user = User.objects.create(
-            number=number,
-            name=name,
-            password=password,
-            token=str(uuid.uuid4()),
-        )
-        
-        return JsonResponse({
-            "id": user.id,
-            "number": user.number,
-            "name": user.name,
-            "token": user.token,
-        }, status=201)
-        
-    except json.JSONDecodeError as e:
-        print("JSON Decode Error:", str(e))
-        return JsonResponse({"error": f"Invalid JSON: {str(e)}"}, status=400)
-    except Exception as e:
-        import traceback
-        print("Exception:", traceback.format_exc())
-        return JsonResponse({"error": str(e)}, status=500)
-
-@csrf_exempt
-def api_login(request):
-    """تسجيل الدخول - API (بنفس منطق الويب: بالرقم فقط)."""
-    if request.method != "POST":
-        return JsonResponse({"detail": "Method not allowed"}, status=405)
-
-    try:
-        if request.content_type == "application/json":
-            data = json.loads(request.body.decode("utf-8") or "{}")
-            number = (data.get("number") or "").strip()
-        else:
-            number = (request.POST.get("number") or "").strip()
-
-        if not number:
-            return JsonResponse({"error": "الرقم مطلوب"}, status=400)
-
-        user = User.objects.get(number=number)
-        if not user.token:
-            user.token = str(uuid.uuid4())
-            user.save()
-
-        return JsonResponse(
-            {
-                "id": user.id,
-                "number": user.number,
-                "name": user.name,
-                "token": user.token,
-            }
-        )
-    except User.DoesNotExist:
-        return JsonResponse({"error": "المستخدم غير موجود"}, status=404)
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
-
-
-@csrf_exempt
-def api_chat_list(request):
-    """قائمة المحادثات للمستخدم الحالي (API)."""
-    user = get_api_user(request)
-    if not user:
-        return JsonResponse({"error": "مصادقة مطلوبة"}, status=401)
-
-    chats = Chat.objects.filter(users=user).distinct()
-    chat_data = []
-    for chat in chats:
-        other_user = chat.users.exclude(id=user.id).first()
-        if other_user:
-            chat_data.append(
-                {
-                    "chat_id": chat.id,
-                    "other_user_number": other_user.number,
-                    "other_user_name": other_user.name,
-                }
-            )
-
-    return JsonResponse({"chats": chat_data})
-
-
-@csrf_exempt
-def api_chat_history(request, chat_id):
-    """
-    جلب رسائل محادثة معينة (API).
-    - chat_id هنا رقم المستخدم الآخر (نفس منطق chat_detail).
-    """
-    user = get_api_user(request)
-    if not user:
-        return JsonResponse({"error": "مصادقة مطلوبة"}, status=401)
-
-    try:
-        other_user = User.objects.get(number=chat_id)
-    except User.DoesNotExist:
-        return JsonResponse({"error": "المستخدم غير موجود"}, status=404)
-
-    chat = Chat.objects.filter(users=user).filter(users=other_user).first()
-    if not chat:
-        return JsonResponse({"messages": []})
-
-    messages_qs = chat.message_set.all().order_by("timestamp")
-    messages_data = []
-    for msg in messages_qs:
-        messages_data.append(
-            {
-                "id": str(msg.id),
-                "sender": msg.sender.number,
-                "content": msg.content or "",
-                "image": msg.image.url if msg.image else None,
-                "audio": msg.audio.url if msg.audio else None,
-                "video": msg.video.url if msg.video else None,
-                "timestamp": msg.timestamp.isoformat(),
-            }
-        )
-
-    return JsonResponse({"chat_id": chat.id, "messages": messages_data})
-
-
-@csrf_exempt
-def api_send_message(request, chat_id):
-    """
-    إرسال رسالة نص / صورة / صوت / فيديو عبر API.
-    - يعتمد على التوكن بدلاً من الجلسة.
-    - chat_id = رقم المستخدم الآخر (مثل chat_detail).
-    - يدعم:
-        * JSON body (للنص فقط)
-        * أو multipart/form-data للميديا (مثل الويب).
-    """
-    if request.method != "POST":
-        return JsonResponse({"detail": "Method not allowed"}, status=405)
-
-    user = get_api_user(request)
-    if not user:
-        return JsonResponse({"error": "مصادقة مطلوبة"}, status=401)
-
-    try:
-        other_user = User.objects.get(number=chat_id)
-    except User.DoesNotExist:
-        return JsonResponse({"error": "المستخدم غير موجود"}, status=404)
-
-    chat = Chat.objects.filter(users=user).filter(users=other_user).first()
-    if not chat:
-        chat = Chat.objects.create()
-        chat.users.add(user, other_user)
-
-    # قراءة المحتوى بناءً على نوع الطلب
-    message_text = ""
-    image = None
-    audio = None
-    video = None
-
-    if request.content_type and "application/json" in request.content_type:
-        data = json.loads(request.body.decode("utf-8") or "{}")
-        message_text = (data.get("message") or data.get("content") or "").strip()
-        # للميديا في Flutter، استخدم endpoint الرفع الحالي عبر multipart
-    else:
-        message_text = (request.POST.get("message") or "").strip()
-        image = request.FILES.get("image")
-        audio = request.FILES.get("audio")
-        video = request.FILES.get("video")
-
-    if not message_text and not image and not audio and not video:
-        return JsonResponse({"error": "لا يمكن إرسال رسالة فارغة"}, status=400)
-
-    try:
-        # إنشاء الرسالة وحفظها في قاعدة البيانات
-        new_message = Message.objects.create(
-            chat=chat,
-            sender=user,
-            content=message_text,
-            image=image,
-            audio=audio,
-            video=video,
-        )
-        
-        # التأكد من حفظ الرسالة (save() يتم تلقائياً في create() لكن نضيفه للتأكيد)
-        new_message.save()
-        print(f"✓ تم حفظ الرسالة في قاعدة البيانات: ID={new_message.id}, من {user.number} إلى {other_user.number}, المحتوى: {message_text[:50] if message_text else 'ميديا'}")
-        
-        # إذا كان فيديو، ننتظر معالجته
-        if new_message.video:
-            new_message.refresh_from_db()
-        
-        # التحقق من أن الرسالة موجودة فعلاً في قاعدة البيانات
-        saved_message = Message.objects.get(id=new_message.id)
-        print(f"✓ تم التحقق من الرسالة المحفوظة: ID={saved_message.id}, Chat={saved_message.chat.id}")
-        
-        return JsonResponse(
-            {
-                "id": str(saved_message.id),
-                "sender": saved_message.sender.number,
-                "content": saved_message.content or "",
-                "image": saved_message.image.url if saved_message.image else None,
-                "audio": saved_message.audio.url if saved_message.audio else None,
-                "video": saved_message.video.url if saved_message.video else None,
-                "timestamp": saved_message.timestamp.isoformat(),
-            },
-            status=201,
-        )
-    except Exception as e:
-        print(f"❌ خطأ في حفظ الرسالة: {e}")
-        import traceback
-        traceback.print_exc()
-        return JsonResponse({"error": f"فشل في حفظ الرسالة: {str(e)}"}, status=500)
-
-
-def serve_media_file(request, path):
-    """خادم ملفات يدعم Range لتشغيل الصوت/الفيديو بدون إعادة التشغيل من البداية."""
-    media_root = settings.MEDIA_ROOT
-    full_path = os.path.join(media_root, path)
-
-    if not os.path.exists(full_path) or not os.path.isfile(full_path):
-        raise Http404("الملف غير موجود")
-
-    file_size = os.path.getsize(full_path)
-    content_type, encoding = mimetypes.guess_type(full_path)
-    content_type = content_type or "application/octet-stream"
-
     range_header = request.headers.get("Range") or request.META.get("HTTP_RANGE")
-
+    
     if not range_header:
-        response = FileResponse(open(full_path, "rb"), content_type=content_type)
+        response = HttpResponse(media.data, content_type=content_type)
         response["Accept-Ranges"] = "bytes"
         response["Content-Length"] = str(file_size)
-        if encoding:
-            response["Content-Encoding"] = encoding
         return response
 
     range_match = re.match(r"bytes=(\d+)-(\d*)", range_header)
     if not range_match:
-        response = FileResponse(open(full_path, "rb"), content_type=content_type)
+        response = HttpResponse(media.data, content_type=content_type)
         response["Accept-Ranges"] = "bytes"
         response["Content-Length"] = str(file_size)
-        if encoding:
-            response["Content-Encoding"] = encoding
         return response
 
     start = int(range_match.group(1))
@@ -648,28 +50,309 @@ def serve_media_file(request, path):
         return response
 
     length = end - start + 1
-
-    def file_iterator(path, offset, length, chunk_size=8192):
-        with open(path, "rb") as f:
-            f.seek(offset)
-            remaining = length
-            while remaining > 0:
-                read_length = min(chunk_size, remaining)
-                data = f.read(read_length)
-                if not data:
-                    break
-                remaining -= len(data)
-                yield data
-
-    response = StreamingHttpResponse(
-        file_iterator(full_path, start, length),
-        status=206,
-        content_type=content_type
-    )
+    
+    chunk = media.data[start:end+1]
+    
+    response = HttpResponse(chunk, status=206, content_type=content_type)
     response["Content-Range"] = f"bytes {start}-{end}/{file_size}"
     response["Accept-Ranges"] = "bytes"
     response["Content-Length"] = str(length)
-    if encoding:
-        response["Content-Encoding"] = encoding
-
+    
     return response
+
+
+# --- DRF API VIEWS ---
+
+def save_media_to_db(file_obj):
+    """تحويل أي ملف مدخل (من request) إلى قيد ثنائي مسجل بقاعدة البيانات."""
+    if not file_obj: 
+        return None
+    content_type = file_obj.content_type
+    if not content_type:
+        content_type = mimetypes.guess_type(file_obj.name)[0] or "application/octet-stream"
+    
+    return MediaStorage.objects.create(
+        file_name=file_obj.name,
+        content_type=content_type,
+        data=file_obj.read()
+    )
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def register(request):
+    name = request.data.get('name')
+    password = request.data.get('password')
+    
+    if not name or not password:
+        return Response({'success': False, 'message': 'الاسم وكلمة المرور مطلوبان'}, status=status.HTTP_400_BAD_REQUEST)
+    
+    try:
+        number = User.generate_unique_number()
+        user = User.objects.create(number=number, name=name, password=password)
+        user.generate_session_token()
+        
+        return Response({
+            'success': True,
+            'message': 'تم التسجيل بنجاح',
+            'user': UserSerializer(user, context={'request': request}).data
+        }, status=status.HTTP_201_CREATED)
+    except Exception as e:
+        logger.error(f"Register error: {str(e)}")
+        return Response({'success': False, 'message': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def login(request):
+    number = request.data.get('number')
+    password = request.data.get('password')
+    
+    if not number or not password:
+        return Response({'success': False, 'message': 'الرقم وكلمة المرور مطلوبان'}, status=status.HTTP_400_BAD_REQUEST)
+    
+    try:
+        user = User.objects.get(number=number)
+        if user.password == password:
+            user.generate_session_token()
+            return Response({
+                'success': True,
+                'message': 'تم تسجيل الدخول بنجاح',
+                'user': UserSerializer(user, context={'request': request}).data
+            }, status=status.HTTP_200_OK)
+        return Response({'success': False, 'message': 'كلمة المرور غير صحيحة'}, status=status.HTTP_401_UNAUTHORIZED)
+    except User.DoesNotExist:
+        return Response({'success': False, 'message': 'المستخدم غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+    except Exception as e:
+        return Response({'success': False, 'message': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def chat_list(request):
+    try:
+        user = request.user
+        chats = Chat.objects.filter(users=user).prefetch_related('users', 'message_set').order_by('-created_at')
+        
+        valid_chats = [chat for chat in chats if chat.users.exclude(id=user.id).exclude(number='000000').exists()]
+        serializer = ChatSerializer(valid_chats, many=True, context={'request': request})
+        
+        return Response({
+            'success': True,
+            'chats': serializer.data
+        }, status=status.HTTP_200_OK)
+    except Exception as e:
+        logger.error(f"Chat list error: {str(e)}")
+        return Response({'success': False, 'message': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def chat_messages(request, chat_id):
+    try:
+        user = request.user
+        try:
+            chat = Chat.objects.prefetch_related('users').get(id=chat_id)
+            if not chat.users.filter(id=user.id).exists():
+                return Response({'success': False, 'message': 'غير مصرح'}, status=status.HTTP_403_FORBIDDEN)
+        except Chat.DoesNotExist:
+            return Response({'success': False, 'message': 'المحادثة غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        
+        limit = int(request.GET.get('limit', 100))
+        offset = int(request.GET.get('offset', 0))
+        
+        all_messages = chat.message_set.all().order_by('timestamp')
+        total_count = all_messages.count()
+        messages = list(all_messages[offset:offset + limit])
+        
+        unseen_messages = [msg for msg in messages if msg.sender_id != user.id and not msg.seen]
+        if unseen_messages:
+            now = timezone.now()
+            for msg in unseen_messages:
+                msg.seen = True
+                msg.seen_at = now
+            Message.objects.bulk_update(unseen_messages, ['seen', 'seen_at'])
+        
+        serializer = MessageSerializer(messages, many=True, context={'request': request})
+        return Response({
+            'success': True,
+            'messages': serializer.data,
+            'total': total_count,
+            'limit': limit,
+            'offset': offset
+        }, status=status.HTTP_200_OK)
+    except Exception as e:
+        logger.error(f"Chat messages error: {str(e)}")
+        return Response({'success': False, 'message': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def send_message(request, chat_id):
+    try:
+        user = request.user
+        try:
+            chat = Chat.objects.get(id=chat_id)
+            if not chat.users.filter(id=user.id).exists():
+                return Response({'success': False, 'message': 'غير مصرح'}, status=status.HTTP_403_FORBIDDEN)
+        except Chat.DoesNotExist:
+            return Response({'success': False, 'message': 'المحادثة غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+
+        content = request.data.get('content', '')
+        
+        # حفظ الميديا في قاعدة البيانات بمجرد استقباله
+        img_db = save_media_to_db(request.FILES.get('image'))
+        aud_db = save_media_to_db(request.FILES.get('audio'))
+        vid_db = save_media_to_db(request.FILES.get('video'))
+
+        message = Message.objects.create(
+            chat=chat, 
+            sender=user, 
+            content=content, 
+            image_media=img_db, 
+            audio_media=aud_db, 
+            video_media=vid_db
+        )
+        
+        serializer = MessageSerializer(message, context={'request': request})
+        msg_data = serializer.data
+
+        try:
+            from channels.layers import get_channel_layer
+            from asgiref.sync import async_to_sync
+            channel_layer = get_channel_layer()
+            async_to_sync(channel_layer.group_send)(
+                f'chat_{chat_id}',
+                {
+                    'type': 'chat_message',
+                    'message': {
+                        'id': msg_data['id'],
+                        'content': msg_data['content'],
+                        'sender': msg_data['sender_number'],
+                        'image': msg_data.get('image'),
+                        'audio': msg_data.get('audio'),
+                        'video': msg_data.get('video'),
+                        'timestamp': msg_data['timestamp'],
+                    }
+                }
+            )
+        except Exception as e:
+            logger.error(f"WebSocket broadcast error: {str(e)}")
+
+        return Response({
+            'success': True,
+            'message': msg_data
+        }, status=status.HTTP_201_CREATED)
+    except Exception as e:
+        logger.error(f"Send message error: {str(e)}")
+        return Response({'success': False, 'message': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def create_or_get_chat(request, user_number):
+    try:
+        current_user = request.user
+        try:
+            other_user = User.objects.get(number=user_number)
+        except User.DoesNotExist:
+            return Response({'success': False, 'message': 'المستخدم غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+        
+        if current_user.id == other_user.id:
+            return Response({'success': False, 'message': 'لا يمكنك إنشاء محادثة مع نفسك'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        chat = Chat.objects.filter(users=current_user).filter(users=other_user).first()
+        if not chat:
+            chat = Chat.objects.create()
+            chat.users.add(current_user, other_user)
+        
+        return Response({
+            'success': True,
+            'message': 'تم إنشاء المحادثة بنجاح',
+            'chat': ChatSerializer(chat, context={'request': request}).data
+        }, status=status.HTTP_201_CREATED)
+    except Exception as e:
+        logger.error(f"Create chat error: {str(e)}")
+        return Response({'success': False, 'message': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def search_users(request):
+    try:
+        query = request.GET.get('q', '').strip()
+        if not query:
+            return Response({'success': False, 'message': 'يرجى إدخال كلمة البحث'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        users = User.objects.filter(number__icontains=query).exclude(id=request.user.id)[:10]
+        serializer = UserSerializer(users, many=True, context={'request': request})
+        return Response({
+            'success': True,
+            'users': serializer.data
+        }, status=status.HTTP_200_OK)
+    except Exception as e:
+        logger.error(f"Search users error: {str(e)}")
+        return Response({'success': False, 'message': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+@api_view(['GET', 'PUT'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def profile(request):
+    try:
+        user = request.user
+        if request.method == 'GET':
+            return Response({'success': True, 'profile': UserSerializer(user, context={'request': request}).data}, status=status.HTTP_200_OK)
+
+        elif request.method == 'PUT':
+            data = request.data
+            if 'name' in data: user.name = data['name']
+            if 'bio' in data: user.bio = data['bio']
+            if 'show_name' in data: user.show_name = str(data['show_name']).lower() in ['true', '1']
+            if 'show_avatar' in data: user.show_avatar = str(data['show_avatar']).lower() in ['true', '1']
+            
+            if 'avatar' in request.FILES: 
+                user.avatar_media = save_media_to_db(request.FILES['avatar'])
+            
+            user.save()
+            
+            return Response({
+                'success': True,
+                'message': 'تم تحديث الملف الشخصي',
+                'profile': UserSerializer(user, context={'request': request}).data
+            }, status=status.HTTP_200_OK)
+    except Exception as e:
+        logger.error(f"Profile error: {str(e)}")
+        return Response({'success': False, 'message': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+@api_view(['POST'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def update_status(request):
+    try:
+        user = request.user
+        status_value = request.data.get('status', 'offline')
+        user.status = status_value
+        user.is_online = status_value != 'offline'
+        user.save()
+        return Response({'success': True, 'message': 'تم تحديث الحالة'}, status=status.HTTP_200_OK)
+    except Exception as e:
+        logger.error(f"Update status error: {str(e)}")
+        return Response({'success': False, 'message': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+@api_view(['GET'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def user_profile(request, user_number):
+    try:
+        user = User.objects.get(number=user_number)
+        profile_data = UserSerializer(user, context={'request': request}).data
+        
+        # Override fields for privacy
+        if not user.show_name: profile_data['name'] = None
+        if not user.show_avatar: profile_data['avatar'] = None
+        
+        return Response({'success': True, 'profile': profile_data}, status=status.HTTP_200_OK)
+    except User.DoesNotExist:
+        return Response({'success': False, 'message': 'المستخدم غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+    except Exception as e:
+        logger.error(f"User profile error: {str(e)}")
+        return Response({'success': False, 'message': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

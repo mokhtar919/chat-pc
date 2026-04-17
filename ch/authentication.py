@@ -7,14 +7,12 @@ class TokenAuthentication(BaseAuthentication):
     """مصادقة مخصصة باستخدام التوكن من Header"""
     
     def authenticate(self, request):
-        token = request.headers.get('Authorization')
+        auth_header = request.headers.get('Authorization')
         
-        if not token:
+        if not auth_header:
             return None
         
-        # إزالة "Bearer " إذا كانت موجودة
-        if token.startswith('Bearer '):
-            token = token[7:]
+        token = auth_header.replace('Bearer ', '').replace('Token ', '').strip()
         
         try:
             user = User.objects.get(token=token)

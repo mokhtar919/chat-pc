@@ -134,8 +134,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         super().__init__(*args, **kwargs)
         self.chunk_manager = ChunkedUploadManager()
     
-    # ... باقي الكود نفسه حتى save_video_message ...
-    
     async def connect(self):
         self.chat_id = self.scope['url_route']['kwargs']['chat_id']
         self.chat_group_name = f'chat_{self.chat_id}'
@@ -158,7 +156,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if not user:
             await self.close()
             return
-            
+        
         self.user = user
         
         chat = await self.get_chat(self.chat_id)
@@ -177,7 +175,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
         await self.accept()
         await self.send_chat_history()
-        
+    
     async def disconnect(self, close_code):
         await self.channel_layer.group_discard(
             self.chat_group_name,
@@ -245,10 +243,13 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 }
                 message_data[file_type] = media_url
                 
-                await self.channel_layer.group_send(
+                from asgiref.sync import async_to_sync
+                async_to_sync(self.channel_layer.group_send)(
                     self.chat_group_name,
                     {'type': 'chat_message', 'message': message_data}
                 )
+                
+                await self.send_notifications_to_other_users(message)
                 
             else:
                 # تأكيد استلام القطعة
@@ -279,7 +280,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 
             message = await self.save_message(content)
             
-            await self.channel_layer.group_send(
+            from asgiref.sync import async_to_sync
+            async_to_sync(self.channel_layer.group_send)(
                 self.chat_group_name,
                 {
                     'type': 'chat_message',
@@ -292,13 +294,19 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     }
                 }
             )
+            
+            print(f"📢 Message sent to group {self.chat_group_name}")
+            await self.send_notifications_to_other_users(message)
+            
         except Exception as e:
             print(f"❌ خطأ: {e}")
     
     async def handle_image_upload(self, data):
         try:
             message = await self.save_image_message(data['image'])
-            await self.channel_layer.group_send(
+            
+            from asgiref.sync import async_to_sync
+            async_to_sync(self.channel_layer.group_send)(
                 self.chat_group_name,
                 {
                     'type': 'chat_message',
@@ -311,13 +319,17 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     }
                 }
             )
+            print(f"📢 Image sent to group {self.chat_group_name}")
+            await self.send_notifications_to_other_users(message)
         except Exception as e:
             print(f"❌ خطأ: {e}")
     
     async def handle_audio_upload(self, data):
         try:
             message = await self.save_audio_message(data['audio'])
-            await self.channel_layer.group_send(
+            
+            from asgiref.sync import async_to_sync
+            async_to_sync(self.channel_layer.group_send)(
                 self.chat_group_name,
                 {
                     'type': 'chat_message',
@@ -330,13 +342,17 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     }
                 }
             )
+            print(f"📢 Audio sent to group {self.chat_group_name}")
+            await self.send_notifications_to_other_users(message)
         except Exception as e:
             print(f"❌ خطأ: {e}")
     
     async def handle_video_upload(self, data):
         try:
             message = await self.save_video_message(data['video'])
-            await self.channel_layer.group_send(
+            
+            from asgiref.sync import async_to_sync
+            async_to_sync(self.channel_layer.group_send)(
                 self.chat_group_name,
                 {
                     'type': 'chat_message',
@@ -349,6 +365,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     }
                 }
             )
+            print(f"📢 Video sent to group {self.chat_group_name}")
+            await self.send_notifications_to_other_users(message)
         except Exception as e:
             print(f"❌ خطأ: {e}")
     
@@ -427,19 +445,51 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
     @database_sync_to_async
     def save_image_message(self, image_data):
-        chat = Chat.objects.get(id=self.chat_id)
-        format_part, imgstr = image_data.split(';base64,', 1)
-        ext = format_part.split('/')[-1] if '/' in format_part else 'jpg'
-        data = ContentFile(base64.b64decode(imgstr), name=f'{uuid.uuid4()}.{ext}')
-        return Message.objects.create(chat=chat, sender=self.user, image=data)
+        try:
+            chat = Chat.objects.get(id=self.chat_id)
+            
+            if ';base64,' in image_data:
+                format_part, imgstr = image_data.split(';base64,', 1)
+            else:
+                format_part = 'data:image/jpeg'
+                imgstr = image_data
+            
+            ext = format_part.split('/')[-1].split(';')[0] if '/' in format_part else 'jpg'
+            
+            missing_padding = len(imgstr) % 4
+            if missing_padding:
+                imgstr += '=' * (4 - missing_padding)
+            
+            decoded_data = base64.b64decode(imgstr)
+            data = ContentFile(decoded_data, name=f'{uuid.uuid4()}.{ext}')
+            return Message.objects.create(chat=chat, sender=self.user, image=data)
+        except Exception as e:
+            print(f"❌ Error saving image: {e}")
+            return None
         
     @database_sync_to_async
     def save_audio_message(self, audio_data):
-        chat = Chat.objects.get(id=self.chat_id)
-        format_part, audstr = audio_data.split(';base64,', 1)
-        ext = format_part.split('/')[-1] if '/' in format_part else 'mp3'
-        data = ContentFile(base64.b64decode(audstr), name=f'{uuid.uuid4()}.{ext}')
-        return Message.objects.create(chat=chat, sender=self.user, audio=data)
+        try:
+            chat = Chat.objects.get(id=self.chat_id)
+            
+            if ';base64,' in audio_data:
+                format_part, audstr = audio_data.split(';base64,', 1)
+            else:
+                format_part = 'data:audio/mpeg'
+                audstr = audio_data
+            
+            ext = format_part.split('/')[-1].split(';')[0] if '/' in format_part else 'mp3'
+            
+            missing_padding = len(audstr) % 4
+            if missing_padding:
+                audstr += '=' * (4 - missing_padding)
+            
+            decoded_data = base64.b64decode(audstr)
+            data = ContentFile(decoded_data, name=f'{uuid.uuid4()}.{ext}')
+            return Message.objects.create(chat=chat, sender=self.user, audio=data)
+        except Exception as e:
+            print(f"❌ Error saving audio: {e}")
+            return None
         
     @database_sync_to_async
     def save_video_message(self, video_data):
@@ -447,67 +497,131 @@ class ChatConsumer(AsyncWebsocketConsumer):
         try:
             chat = Chat.objects.get(id=self.chat_id)
             
-            format_part, vidstr = video_data.split(';base64,', 1)
-            ext = 'mp4'  # نحفظ كل الفيديوهات كـ mp4
+            if ';base64,' in video_data:
+                format_part, vidstr = video_data.split(';base64,', 1)
+            else:
+                vidstr = video_data
             
-            # فك التشفير
+            ext = 'mp4'
+            
+            missing_padding = len(vidstr) % 4
+            if missing_padding:
+                vidstr += '=' * (4 - missing_padding)
+            
             decoded_data = base64.b64decode(vidstr)
             print(f"✓ فك تشفير الفيديو: {len(decoded_data)} bytes")
             
-            # محاولة إصلاح moov atom باستخدام ffmpeg (الأسرع والأفضل)
             if ffmpeg_available():
                 try:
                     decoded_data = self.fix_video_with_ffmpeg(decoded_data)
                     print(f"✓ تم إصلاح moov atom بنجاح")
                 except Exception as e:
                     print(f"⚠️ تحذير: فشل إصلاح moov: {e}")
-                    print(f"⚠️ سيتم حفظ الفيديو كما هو")
             
-            data = ContentFile(decoded_data, name=f'{uuid.uuid4()}.{ext}')
-            message = Message.objects.create(chat=chat, sender=self.user, video=data)
-            
-            print(f"✓ تم حفظ الفيديو: {message.video.url}")
-            return message
-            
+            return decoded_data
         except Exception as e:
             print(f"❌ خطأ في حفظ الفيديو: {e}")
             import traceback
             traceback.print_exc()
-            raise
-    
-    def fix_video_with_ffmpeg(self, video_data):
-        """إصلاح moov atom باستخدام ffmpeg - الطريقة الأسرع"""
-        input_file = tempfile.NamedTemporaryFile(delete=False, suffix='.mp4')
-        output_file = tempfile.NamedTemporaryFile(delete=False, suffix='.mp4')
-        
+            return None
+
+
+    async def send_notifications_to_other_users(self, message):
         try:
-            # كتابة الفيديو المؤقت
-            input_file.write(video_data)
-            input_file.close()
+            from channels.layers import get_channel_layer
+            from asgiref.sync import async_to_sync
             
-            # استخدام ffmpeg مع movflags faststart (بدون إعادة ترميز)
-            cmd = build_ffmpeg_cmd(
-                '-i', input_file.name,
-                '-movflags', 'faststart',  # نقل moov للبداية
-                '-c', 'copy',  # نسخ بدون إعادة ترميز (سريع جداً)
-                '-y', output_file.name
-            )
+            chat = await self.get_chat_async(self.chat_id)
+            if not chat:
+                return
             
-            result = subprocess.run(cmd, capture_output=True, timeout=30)
+            channel_layer = get_channel_layer()
             
-            if result.returncode != 0:
-                raise Exception(f"ffmpeg error: {result.stderr.decode()[:200]}")
-            
-            # قراءة الفيديو المصحح
-            with open(output_file.name, 'rb') as f:
-                fixed_video = f.read()
-            
-            return fixed_video
-            
-        finally:
-            # تنظيف الملفات المؤقتة
-            try:
-                os.unlink(input_file.name)
-                os.unlink(output_file.name)
-            except:
-                pass
+            for user in chat.users.all():
+                if user.id != self.user.id:
+                    user_group = f'notifications_{user.number}'
+                    async_to_sync(channel_layer.group_send)(
+                        user_group,
+                        {
+                            'type': 'new_message_notification',
+                            'chat_id': str(chat.id),
+                            'sender_number': self.user.number,
+                            'sender_name': self.user.name,
+                            'content': message.content or '',
+                            'timestamp': message.timestamp.isoformat() if message.timestamp else None,
+                        }
+                    )
+        except Exception as e:
+            print(f"Error sending notifications: {e}")
+    
+    async def get_chat_async(self, chat_id):
+        return await self.get_chat(chat_id)
+
+
+class NotificationConsumer(AsyncWebsocketConsumer):
+    async def connect(self):
+        query_string = self.scope['query_string'].decode()
+        params = {}
+        for param in query_string.split('&'):
+            if '=' in param:
+                key, value = param.split('=', 1)
+                params[key] = value
+        
+        user_number = params.get('number')
+        user_token = params.get('token')
+        
+        if not user_number or not user_token:
+            await self.close()
+            return
+        
+        user = await self.get_user(user_number, user_token)
+        if not user:
+            await self.close()
+            return
+        
+        self.user = user
+        self.user_group_name = f'notifications_{user_number}'
+        
+        await self.channel_layer.group_add(
+            self.user_group_name,
+            self.channel_name
+        )
+        
+        print(f"   ✅ Added to group: {self.user_group_name}")
+        
+        await self.accept()
+        
+        await self.send(text_data=json.dumps({
+            'type': 'notification_connected',
+            'message': 'تم الاتصال بإشعاراتها'
+        }))
+    
+    async def disconnect(self, close_code):
+        await self.channel_layer.group_discard(
+            self.user_group_name,
+            self.channel_name
+        )
+    
+    @database_sync_to_async
+    def get_user(self, number, token):
+        try:
+            return User.objects.get(number=number, token=token)
+        except:
+            return None
+    
+    async def new_message_notification(self, event):
+        await self.send(text_data=json.dumps({
+            'type': 'new_message',
+            'chat_id': event.get('chat_id'),
+            'sender_number': event.get('sender_number'),
+            'sender_name': event.get('sender_name'),
+            'content': event.get('content', ''),
+            'timestamp': event.get('timestamp'),
+        }))
+    
+    async def user_online_notification(self, event):
+        await self.send(text_data=json.dumps({
+            'type': 'user_online',
+            'user_number': event.get('user_number'),
+            'user_name': event.get('user_name'),
+        }))

@@ -1,23 +1,33 @@
 from django.db import models
 import random
-from django.shortcuts import render, redirect, get_object_or_404
-from django.contrib import messages
-from django.urls import path
-import hashlib
-import time
-import random
 import uuid
 from django.utils import timezone
 from datetime import timedelta
 
+class MediaStorage(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    file_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=100)
+    data = models.BinaryField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Media {self.file_name} ({self.content_type})"
 
 class User(models.Model):
-    # الحقول الأخرى
-    number = models.CharField(max_length=6, unique=True)
+    number = models.CharField(max_length=6, unique=True, db_index=True)
     name = models.CharField(max_length=255)
     password = models.CharField(max_length=255)
-    token = models.CharField(max_length=255, blank=True, null=True)
+    token = models.CharField(max_length=255, blank=True, null=True, db_index=True)
     session_expiry = models.DateTimeField(blank=True, null=True)
+    
+    avatar_media = models.ForeignKey(MediaStorage, related_name='user_avatars', on_delete=models.SET_NULL, null=True, blank=True)
+    bio = models.TextField(max_length=500, blank=True, null=True)
+    status = models.CharField(max_length=50, default='offline')
+    is_online = models.BooleanField(default=False)
+    last_seen = models.DateTimeField(auto_now=True)
+    show_name = models.BooleanField(default=True)
+    show_avatar = models.BooleanField(default=True)
     
     @staticmethod
     def generate_unique_number():
@@ -29,9 +39,9 @@ class User(models.Model):
     
     def generate_session_token(self):
         """توليد توكن فريد للجلسة"""
-        self.token = str(uuid.uuid4())  # توليد UUID
-        self.session_expiry = timezone.now() + timedelta(hours=1)  # تحديد صلاحية الجلسة لمدة ساعة
-        self.save()  # حفظ التوكن في قاعدة البيانات
+        self.token = str(uuid.uuid4())
+        self.session_expiry = timezone.now() + timedelta(hours=1)
+        self.save()
         return self.token
     
     def is_session_valid(self):
@@ -41,27 +51,18 @@ class User(models.Model):
         return False
 
     def save(self, *args, **kwargs):
-        # إنشاء token تلقائياً إذا لم يكن موجوداً
         if not self.token:
             self.token = str(uuid.uuid4())
         super().save(*args, **kwargs)
         
     def __str__(self):
         return f"{self.name} ({self.number})"
-    
-    def generate_token(self):
-        """Generate an authentication token for this user"""
-        # Combine user number with timestamp and secret key for uniqueness
-        string_to_hash = f"{self.number}:{time.time()}:YOUR_SECRET_KEY"
-        # Create SHA-256 hash
-        token = hashlib.sha256(string_to_hash.encode()).hexdigest()
-        return token
-    
+
 
 class Chat(models.Model):
     id = models.CharField(primary_key=True, max_length=36, default=uuid.uuid4, editable=False)
     users = models.ManyToManyField(User, related_name='user_chats')
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     def save(self, *args, **kwargs):
         if not self.id:
@@ -77,10 +78,14 @@ class Message(models.Model):
     chat = models.ForeignKey('Chat', on_delete=models.CASCADE)
     sender = models.ForeignKey('User', on_delete=models.CASCADE)
     content = models.TextField(blank=True, null=True)
-    image = models.ImageField(upload_to='chat_images/', blank=True, null=True)
-    audio = models.FileField(upload_to='chat_audio/', blank=True, null=True)
-    video = models.FileField(upload_to='chat_videos/', blank=True, null=True)
-    timestamp = models.DateTimeField(auto_now_add=True)
+    
+    image_media = models.ForeignKey(MediaStorage, related_name='image_msgs', on_delete=models.SET_NULL, null=True, blank=True)
+    audio_media = models.ForeignKey(MediaStorage, related_name='audio_msgs', on_delete=models.SET_NULL, null=True, blank=True)
+    video_media = models.ForeignKey(MediaStorage, related_name='video_msgs', on_delete=models.SET_NULL, null=True, blank=True)
+    
+    timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
+    seen = models.BooleanField(default=False)
+    seen_at = models.DateTimeField(blank=True, null=True)
 
     def save(self, *args, **kwargs):
         if not self.id:

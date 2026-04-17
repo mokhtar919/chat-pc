@@ -2,15 +2,16 @@
 Django signals لإعادة ترميز الفيديوهات تلقائياً عند الحفظ
 """
 
-from django.db.models.signals import post_save
+from django.db.models.signals import post_save, post_init
 from django.dispatch import receiver
 from django.core.files.base import ContentFile
-from .models import Message
+from .models import Message, User
 from ch.utils.ffmpeg_utils import ffmpeg_available, build_ffmpeg_cmd
 import os
 import subprocess
 import tempfile
 import uuid
+from django.utils import timezone
 
 
 def reencode_video_file(video_path):
@@ -158,9 +159,88 @@ def process_video_on_save(sender, instance, created, **kwargs):
                 print(f"✓ تم إعادة ترميز وحفظ الفيديو بنجاح: {instance.id}")
             except Exception as save_error:
                 print(f"⚠️ خطأ في حفظ الفيديو المعاد ترميزه: {save_error}")
-            
+             
     except Exception as e:
         print(f"⚠️ خطأ في معالجة الفيديو: {e}")
         import traceback
         traceback.print_exc()
+
+
+def send_notification(user_number, notification_type, data):
+    try:
+        from channels.layers import get_channel_layer
+        from asgiref.sync import async_to_sync
+        
+        channel_layer = get_channel_layer()
+        user_group = f'notifications_{user_number}'
+        
+        if notification_type == 'new_message':
+            async_to_sync(channel_layer.group_send)(
+                user_group,
+                {
+                    'type': 'new_message_notification',
+                    'chat_id': data.get('chat_id'),
+                    'sender_number': data.get('sender_number'),
+                    'sender_name': data.get('sender_name'),
+                    'content': data.get('content', ''),
+                    'timestamp': data.get('timestamp'),
+                }
+            )
+    except Exception as e:
+        print(f"Error sending notification: {e}")
+
+
+@receiver(post_save, sender=Message)
+def notify_new_message(sender, instance, created, **kwargs):
+    if not created:
+        return
+    
+    try:
+        chat = instance.chat
+        sender = instance.sender
+        
+        for user in chat.users.all():
+            if user.id != sender.id:
+                send_notification(
+                    user.number,
+                    'new_message',
+                    {
+                        'chat_id': str(chat.id),
+                        'sender_number': sender.number,
+                        'sender_name': sender.name,
+                        'content': instance.content or '',
+                        'timestamp': instance.timestamp.isoformat() if instance.timestamp else None,
+                    }
+                )
+    except Exception as e:
+        print(f"Error in notify_new_message: {e}")
+
+
+@receiver(post_save, sender=User)
+def notify_user_online(sender, instance, created, **kwargs):
+    """إشعار عند تسجيل دخول المستخدم"""
+    if created:
+        return
+    
+    try:
+        if instance.is_online and instance.status == 'online':
+            from ch.models import Chat
+            
+            chats = Chat.objects.filter(users=instance)
+            notified_users = set()
+            
+            for chat in chats:
+                for user in chat.users.all():
+                    if user.id != instance.id and user.id not in notified_users:
+                        send_notification(
+                            user.number,
+                            'user_online',
+                            {
+                                'user_number': instance.number,
+                                'user_name': instance.name,
+                            }
+                        )
+                        notified_users.add(user.id)
+    except Exception as e:
+        print(f"⚠️ خطأ في إشعار تسجيل الدخول: {e}")
 
